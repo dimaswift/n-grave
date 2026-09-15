@@ -1,0 +1,448 @@
+.layer-list {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 90px;
+  padding-bottom: 10px;
+}
+.layer-help {
+  color: #91a083;
+  font-size: 9px;
+  padding: 4px 21px 13px;
+}
+.layer-section-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #8b9c7c;
+  font-size: 8px;
+  letter-spacing: 1px;
+  padding: 12px 18px 9px;
+  border-top: 1px solid #e3e9db;
+}
+.layer-section-title > span {
+  margin-left: auto;
+}
+.layer-row {
+  flex-wrap: wrap;
+  padding: 10px 14px 7px;
+  gap: 5px;
+}
+.layer-row .object-select {
+  min-width: 0;
+  width: 100%;
+}
+.layer-list .object-select {
+  flex: 0 0 100%;
+  padding: 4px 3px;
+}
+.layer-list .layer-row {
+  padding: 8px 13px 6px;
+}
+.layer-list .layer-switches {
+  margin-left: 24px;
+}
+.guide-tool-button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 10px;
+  border: 1px solid #dbe4d1;
+  border-radius: 5px;
+  background: #f2f6ec;
+  color: #78905f;
+  width: 100%;
+  font-size: 10px;
+  margin-bottom: 10px;
+}
+.layer-row .object-select > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-row .object-select small {
+  white-space: normal;
+  font-size: 8px;
+  line-height: 1.7;
+}
+.layer-order {
+  flex-shrink: 0;
+  font: 10px var(--mono);
+  width: 18px;
+  color: #a1b08f;
+}
+.layer-switches {
+  display: flex;
+  gap: 3px;
+  margin-left: 26px;
+}
+.layer-switches button,
+.layer-order-actions button {
+  color: #9baa8d;
+  border-radius: 3px;
+  display: inline-flex;
+  padding: 4px 8px;
+}
+.layer-switches button:hover,
+.layer-order-actions button:hover {
+  background: #e8efdd;
+  color: #627c4a;
+}
+.layer-switches button[aria-pressed="true"] {
+  background: #e1e9d6;
+  color: #6e815b;
+}
+.disabled-layer {
+  opacity: 0.48;
+}
+.dimmed-layer:not(.selected) .object-select {
+  opacity: 0.6;
+}
+.layer-empty {
+  padding: 22px;
+  color: #97a488;
+  font-size: 11px;
+  line-height: 1.8;
+}
+.selection-heading {
+  padding: 22px 24px;
+  border-bottom: 1px solid #e0e7d6;
+}
+.selection-heading h3 {
+  font-size: 17px;
+  color: #526a40;
+  font-weight: 500;
+}
+.selection-heading p {
+  font-size: 10px;
+  color: #93a185;
+  line-height: 1.8;
+  margin-top: 8px;
+}
+.selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.selection-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  background: #f2f6e9;
+  border: 1px solid #dfe7d3;
+  border-radius: 4px;
+  color: #71885a;
+  font-size: 10px;
+}
+.guide-inspector {
+  background: #eef3f5;
+}
+.guide-inspector h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #617f96;
+}
+.guide-inspector .button {
+  width: 100%;
+  margin-top: 16px;
+  font-size: 10px;
+}
+.parameter-panel {
+  background: #f6f9ef;
+}
+.parameter-panel .section-note,
+.guide-inspector .section-note {
+  margin: 12px 0;
+}
+.job-output {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  background: #f3f6ee;
+}
+.job-output-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 17px;
+  border-bottom: 1px solid #dfe6d5;
+  flex-shrink: 0;
+}
+.job-output-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #97a789;
+  font-size: 10px;
+}
+.job-output-tabs button.active {
+  color: #5c7e40;
+}
+.job-output-tabs button:last-child {
+  margin-left: auto;
+}
+.job-path-canvas {
+  flex: 1;
+  height: 380px;
+  min-height: 300px;
+}
+.job-path-canvas .workspace-interaction-hint,
+.job-path-canvas .workspace-coordinate-readout {
+  display: none;
+}
+.job-path-legend {
+  display: flex;
+  gap: 18px;
+  padding: 14px 18px 8px;
+  font-size: 9px;
+  color: #64824b;
+  flex-wrap: wrap;
+}
+.job-path-legend .travel-key {
+  color: #b6824d;
+}
+.job-path-note {
+  padding: 4px 18px 16px;
+  font-size: 9px;
+  line-height: 1.8;
+  color: #97a38d;
+}
+.job-output .gcode-preview {
+  width: 100%;
+  flex: 1;
+  min-width: 0;
+}
+.job-output .gcode-preview pre {
+  height: 440px;
+  max-height: 60dvh;
+}
+.clipping-note {
+  background: #faf2e5;
+  border: 1px solid #eadbc4;
+  color: #a2804f;
+  padding: 12px;
+  font-size: 10px;
+  line-height: 1.8;
+  border-radius: 4px;
+  margin-top: 16px;
+}
+.modal.wide:has(.job-output) {
+  width: 1050px;
+}
+.modal:has(.job-output) .job-review-summary {
+  flex: 0 0 330px;
+}
+/* Full-window preparation keeps the complete path review in view. */
+.modal-scrim:has(.job-output) {
+  padding: 0;
+}
+.modal.wide:has(.job-output) {
+  width: 100vw;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  display: flex;
+  flex-direction: column;
+}
+.modal:has(.job-output) > header,
+.modal:has(.job-output) > footer {
+  flex-shrink: 0;
+}
+.modal:has(.job-output) .job-review {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.modal:has(.job-output) .job-review-summary {
+  overflow-y: auto;
+  padding: 26px;
+}
+.modal:has(.job-output) .job-output {
+  min-height: 0;
+}
+.modal:has(.job-output) .job-path-canvas {
+  height: auto;
+  min-height: 0;
+}
+.modal:has(.job-output) .gcode-preview {
+  min-height: 0;
+  overflow: auto;
+}
+.modal:has(.job-output) .gcode-preview pre {
+  height: auto;
+  max-height: none;
+}
+.layer-editor {
+  padding: 16px 0;
+}
+.layer-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 14px;
+  gap: 8px;
+}
+.layer-editor-heading h3 {
+  font-size: 12px;
+}
+.layer-editor-heading .button {
+  padding: 7px;
+  font-size: 10px;
+}
+.layer-cards {
+  padding: 0 12px;
+  max-height: 240px;
+  overflow: auto;
+}
+.layer-card,
+.object-layer-heading {
+  display: flex;
+  width: 100%;
+  text-align: left;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid #dce3d2;
+}
+.layer-card.active {
+  background: #e6eedb;
+  border-radius: 5px;
+}
+.layer-card i,
+.object-layer-heading i,
+.job-layer-summary i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.layer-card b,
+.object-layer-heading b {
+  font-size: 10px;
+  opacity: 0.6;
+}
+.layer-card span,
+.object-layer-heading span {
+  font-size: 11px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.layer-card small,
+.object-layer-heading small {
+  display: block;
+  font-size: 9px;
+  opacity: 0.65;
+  margin-top: 4px;
+}
+.object-layer-heading {
+  background: #eaf0e3;
+}
+.object-layer-group .layer-row {
+  padding-left: 6px;
+}
+.layer-editor select,
+.selection-tools select {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #cdd9c1;
+  border-radius: 4px;
+  background: #fafbf6;
+  font: inherit;
+  font-size: 11px;
+  color: #43513b;
+}
+.layer-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 16px 0;
+  font-size: 11px;
+}
+.layer-flags label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.layer-editor input[type="color"] {
+  width: 100%;
+  height: 33px;
+  padding: 3px;
+}
+.selection-tools {
+  background: #f2f6eb;
+}
+.selection-tools .button {
+  width: 100%;
+  margin-top: 10px;
+}
+.selection-tools h4:not(:first-child) {
+  margin-top: 20px;
+}
+.scale-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.scale-row input {
+  width: 75px;
+  background: #fff;
+  padding: 8px;
+  border: 1px solid #cdd9c1;
+  border-radius: 4px;
+}
+.scale-row button {
+  padding: 8px;
+  background: #e1ebd6;
+  border-radius: 4px;
+}
+.settings-transfer > .button {
+  margin: 16px 10px 16px 0;
+}
+.settings-review {
+  margin-top: 20px;
+  padding: 18px;
+  border: 1px solid #cdd9c1;
+  border-radius: 5px;
+}
+.settings-review h3 {
+  margin-bottom: 8px;
+}
+.settings-review .button {
+  margin-top: 14px;
+}
+.job-layer-summary {
+  margin: 18px 0;
+  border-bottom: 1px solid #dce3d2;
+}
+.job-layer-summary p {
+  margin: 12px 0;
+  font-size: 11px;
+}
+.job-layer-summary i {
+  margin-right: 8px;
+}
+.job-layer-summary small {
+  display: block;
+  margin: 5px 0 0 18px;
+  font-size: 10px;
+  opacity: 0.7;
+}
+.fixture-settings {
+  margin: 18px 0;
+}
+.fixture-settings h4 {
+  margin-bottom: 12px;
+}
+@media (max-width: 700px) {
+  .modal:has(.job-output) .job-review-summary {
+    flex-basis: 240px;
+    padding: 16px;
+  }
+}

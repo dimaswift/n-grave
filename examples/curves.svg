@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="80mm" viewBox="0 0 100 80">
+  <g transform="translate(10 20)">
+    <rect id="registration" width="20" height="10" fill="none" stroke="black"/>
+    <path id="bezier-study" d="M 0 30 C 20 0 50 60 75 20" fill="none" stroke="black"/>
+  </g>
+</svg>
