@@ -6,7 +6,9 @@ import { SimulatorTransport } from "./simulator";
 const RX_BUDGET = 120;
 const encoder = new TextEncoder();
 const active = (status: MachineSnapshot["job"]["status"]) =>
-  ["running", "paused", "finishing"].includes(status);
+  ["running", "paused", "finishing", "homing-before", "homing-after"].includes(
+    status,
+  );
 const message = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 type Pending = {
@@ -43,6 +45,7 @@ function initialSnapshot(): MachineSnapshot {
     position: { x: 0, y: 0, z: 0 },
     workPositionKnown: false,
     firmware: "",
+    homingEnabled: null,
     laserMode: null,
     firmwareMaxPower: null,
     job: {
@@ -85,6 +88,8 @@ export class MachineController {
   private bootWaiter: Waiter | null = null;
   private logSequence = 0;
   private session = 0;
+  private jobEpoch = 0;
+  private homeAfterJob = false;
 
   constructor(
     private transportFactory?: (
@@ -339,6 +344,19 @@ export class MachineController {
       this.received = this.received.replace(/^[\r\n]+/, "");
       if (this.received.startsWith("<")) {
         const end = this.received.indexOf(">");
+        const newline = this.received.search(/[\r\n]/);
+        // A status frame never contains a line break. If one arrives before ">",
+        // the frame was corrupted in transit; scanning on to a later ">" would
+        // silently swallow the "ok" lines in between and stall the stream.
+        if (newline >= 0 && (end < 0 || newline < end)) {
+          const broken = this.received.slice(0, newline);
+          this.received = this.received.slice(newline + 1);
+          this.log(
+            "info",
+            `Malformed status report discarded (serial data corrupted): ${broken}`,
+          );
+          continue;
+        }
         if (end < 0) break;
         const line = this.received.slice(0, end + 1);
         this.received = this.received.slice(end + 1);
@@ -362,6 +380,7 @@ export class MachineController {
     if (/^Grbl\s/i.test(line)) {
       this.update({
         firmware: line,
+        homingEnabled: null,
         laserMode: null,
         firmwareMaxPower: null,
         workPositionKnown: false,
@@ -401,7 +420,7 @@ export class MachineController {
       this.g54Selected = false;
       this.invalidateCoordinates();
     }
-    const setting = /^\$(13|30|32)\s*=\s*([+-]?[\d.]+)/.exec(line);
+    const setting = /^\$(13|22|30|32)\s*=\s*([+-]?[\d.]+)/.exec(line);
     if (setting) {
       const value = Number(setting[2]);
       if (Number.isFinite(value)) {
@@ -416,7 +435,9 @@ export class MachineController {
           this.update(
             setting[1] === "30"
               ? { firmwareMaxPower: value }
-              : { laserMode: value === 1 },
+              : setting[1] === "22"
+                ? { homingEnabled: value === 1 }
+                : { laserMode: value === 1 },
           );
       }
       return;
@@ -484,8 +505,10 @@ export class MachineController {
       !/^(Idle|Run|Hold(?::\d+)?|Jog|Alarm|Door(?::\d+)?|Check|Home|Sleep)$/.test(
         fields[0],
       )
-    )
+    ) {
+      this.log("info", `Malformed status report discarded: ${line}`);
       return;
+    }
     this.lastStatusAt = Date.now();
     this.statusSequence++;
     const parse = (prefix: string) => {
@@ -539,18 +562,26 @@ export class MachineController {
         this.clearPending(new Error(`Machine entered ${state}.`));
         this.finishJob("error");
         this.update({ error: `Job interrupted: machine entered ${state}.` });
-      } else if (state.startsWith("Hold") || state.startsWith("Door"))
+      } else if (
+        !this.snapshot.job.status.startsWith("homing") &&
+        (state.startsWith("Hold") || state.startsWith("Door"))
+      )
         this.update({ job: { ...this.snapshot.job, status: "paused" } });
       else if (
         state === "Idle" &&
         this.snapshot.job.acknowledged === this.snapshot.job.total &&
         this.statusSequence > this.completionAfterStatus &&
-        this.snapshot.job.status !== "paused"
+        this.snapshot.job.status === "finishing"
       ) {
-        this.finishJob("completed");
+        if (this.homeAfterJob) {
+          this.update({
+            job: { ...this.snapshot.job, status: "homing-after" },
+          });
+          void this.completeWithHoming(this.jobEpoch);
+        } else this.finishJob("completed");
         this.log(
           "info",
-          "Job completed: all lines acknowledged and the machine reported Idle.",
+          "Engraving motion finished; all lines acknowledged and the machine reported Idle.",
         );
       }
     }
@@ -721,9 +752,14 @@ export class MachineController {
     return this.control(() => this.command(command), true);
   }
 
-  async startJob(lines: string[]) {
-    this.assertReady();
-    if (!this.snapshot.workPositionKnown)
+  async startJob(lines: string[], options: { autoHome?: boolean } = {}) {
+    const autoHome = options.autoHome ?? this.profile?.autoHome !== false;
+    this.assertReady(autoHome);
+    if (autoHome && this.snapshot.homingEnabled !== true)
+      this.reject(
+        "Auto-homing requires GRBL $22=1 and configured homing switches. Configure homing or disable Auto-home in the machine profile and reconnect.",
+      );
+    if (!autoHome && !this.snapshot.workPositionKnown)
       this.reject(
         "Work coordinates are not known. Wait for the status report and set the work origin.",
       );
@@ -746,13 +782,15 @@ export class MachineController {
       if (encoder.encode(line).length > 79)
         this.reject("A G-code line exceeds the GRBL 79-character line limit.");
     }
+    const epoch = ++this.jobEpoch;
+    this.homeAfterJob = autoHome;
     this.lines = program;
     this.nextLine = 0;
     this.completionAfterStatus = Number.MAX_SAFE_INTEGER;
     this.update({
       error: null,
       job: {
-        status: "running",
+        status: autoHome ? "homing-before" : "running",
         sent: 0,
         acknowledged: 0,
         total: program.length,
@@ -765,10 +803,83 @@ export class MachineController {
       `Starting ${program.length} lines${this.snapshot.simulated ? " in the simulator" : ""}. Progress counts acknowledged G-code; motion may continue after 100%.`,
     );
     try {
+      if (autoHome) {
+        await this.jobHome(epoch);
+        this.checkJobEpoch(epoch);
+        this.update({ job: { ...this.snapshot.job, status: "running" } });
+      }
       await this.pump();
     } catch (error) {
-      await this.connectionFailed(error);
+      if (epoch === this.jobEpoch) {
+        if (this.snapshot.job.status === "running")
+          await this.connectionFailed(error);
+        else {
+          this.finishJob("error");
+          this.update({ error: message(error) });
+        }
+      }
       throw error;
+    }
+  }
+
+  private checkJobEpoch(epoch: number) {
+    if (
+      epoch !== this.jobEpoch ||
+      !this.transport ||
+      !active(this.snapshot.job.status)
+    )
+      throw new Error("Job cancelled.");
+  }
+  private async jobHome(epoch: number) {
+    this.log(
+      "info",
+      this.snapshot.job.status === "homing-before"
+        ? "Homing before job."
+        : "Homing after job.",
+    );
+    this.coordinateChange = true;
+    this.invalidateCoordinates();
+    try {
+      for (const command of ["M5", "$H", "M5", "G54"]) {
+        this.checkJobEpoch(epoch);
+        await this.command(command);
+        this.checkJobEpoch(epoch);
+      }
+      this.g54Selected = true;
+    } finally {
+      this.coordinateChange = false;
+      this.invalidateCoordinates();
+    }
+    this.checkJobEpoch(epoch);
+    await this.freshStatus();
+    this.checkJobEpoch(epoch);
+    // GRBL may omit WCO from several reports; wait for a fresh offset instead of
+    // reusing pre-home coordinates or rejecting the first otherwise valid Idle.
+    const deadline = Date.now() + 8000;
+    while (
+      this.snapshot.state === "Idle" &&
+      !this.snapshot.workPositionKnown &&
+      Date.now() < deadline
+    ) {
+      await this.waitForStatus(Math.max(1, deadline - Date.now()));
+      this.checkJobEpoch(epoch);
+    }
+    if (this.snapshot.state !== "Idle" || !this.snapshot.workPositionKnown)
+      throw new Error(
+        "Homing did not establish Idle and known G54 work coordinates. Job stopped.",
+      );
+  }
+  private async completeWithHoming(epoch: number) {
+    try {
+      await this.jobHome(epoch);
+      this.checkJobEpoch(epoch);
+      this.finishJob("completed");
+      this.log("info", "Job complete; final homing finished.");
+    } catch (error) {
+      if (epoch === this.jobEpoch) {
+        this.finishJob("error");
+        this.update({ error: message(error) });
+      }
     }
   }
 
@@ -863,6 +974,7 @@ export class MachineController {
     this.update({
       state: "Resetting",
       workPositionKnown: false,
+      homingEnabled: null,
       laserMode: null,
       firmwareMaxPower: null,
     });
@@ -887,6 +999,8 @@ export class MachineController {
   }
 
   private finishJob(status: MachineSnapshot["job"]["status"]) {
+    ++this.jobEpoch;
+    this.homeAfterJob = false;
     if (this.snapshot.job.status === "idle" && status === "error") return;
     const elapsedSeconds = this.snapshot.job.startedAt
       ? (Date.now() - this.snapshot.job.startedAt) / 1000

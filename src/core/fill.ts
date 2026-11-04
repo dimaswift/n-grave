@@ -10,7 +10,7 @@ export function fillPaths(
   const rings = paths.filter((p) => p.closed && p.points.length >= 3);
   if (!rings.length)
     throw new Error(
-      "Fill and dot work require closed shapes. Use Line trace for open paths.",
+      "Fill requires closed shapes. Use Line trace for open paths.",
     );
   if (paths.some((p) => !p.closed))
     throw new Error(
@@ -18,9 +18,8 @@ export function fillPaths(
     );
   const output: ShapePath[] = [];
   let work = 0;
-  const orientations = settings.mode === "dots" ? 1 : settings.orientations;
-  const spacing =
-    settings.mode === "dots" ? settings.dotSpacing : settings.spacing;
+  const orientations = settings.orientations;
+  const spacing = settings.spacing;
   if (
     !(spacing >= 0.01) ||
     !Number.isFinite(spacing) ||
@@ -29,11 +28,6 @@ export function fillPaths(
     orientations > 8
   )
     throw new Error("Invalid fill spacing or orientations.");
-  if (
-    settings.mode === "dots" &&
-    (!(settings.dotLength >= 0.01) || settings.dotLength > spacing)
-  )
-    throw new Error("Dot length must be between 0.01 mm and dot spacing.");
   for (let orientation = 0; orientation < orientations; orientation++) {
     const a =
       ((settings.angle + (orientation * 180) / orientations) * Math.PI) / 180;
@@ -103,26 +97,11 @@ export function fillPaths(
         const left = Math.max(xs[i], bedX0),
           right = Math.min(xs[i + 1], bedX1);
         if (right - left < 0.001) continue;
-        if (settings.mode === "dots") {
-          const begin = Math.ceil(left / spacing - 0.5),
-            end = Math.floor(right / spacing - 0.5);
-          if (end - begin + output.length + rowPaths.length > LIMIT)
-            throw new Error("Too many dots. Increase spacing.");
-          for (let col = begin; col <= end; col++) {
-            const x = (col + 0.5) * spacing;
-            rowPaths.push({
-              closed: false,
-              points: [
-                from(Math.max(left, x - settings.dotLength / 2), y),
-                from(Math.min(right, x + settings.dotLength / 2), y),
-              ],
-            });
-          }
-        } else
-          rowPaths.push({
-            closed: false,
-            points: [from(left, y), from(right, y)],
-          });
+        rowPaths.push({
+          scan: orientation * 1000000 + row,
+          closed: false,
+          points: [from(left, y), from(right, y)],
+        });
       }
       if (Math.abs(row) % 2) {
         rowPaths.reverse();

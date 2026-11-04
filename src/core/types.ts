@@ -3,6 +3,8 @@ export interface Point {
   y: number;
 }
 export interface ShapePath {
+  power?: number;
+  scan?: number;
   points: Point[];
   closed: boolean;
 }
@@ -15,7 +17,8 @@ export type ShapeKind =
   | "gear"
   | "svg"
   | "procedural"
-  | "guide";
+  | "guide"
+  | "image";
 export interface Layer {
   id: string;
   name: string;
@@ -23,17 +26,35 @@ export interface Layer {
   order: number;
   enabled: boolean;
   dimmed: boolean;
-  mode: "trace" | "fill" | "dots";
+  mode: "trace" | "fill";
+  overscan: number;
+  image: ImageSettings;
   speed: number;
   power: number;
   passes: number;
   spacing: number;
   angle: number;
   orientations: number;
-  dotSpacing: number;
-  dotLength: number;
+}
+export interface ImageSettings {
+  mode: string;
+  dpi: number;
+  brightness: number;
+  contrast: number;
+  gamma: number;
+  threshold: number;
+  invert: boolean;
+  serpentine: boolean;
+}
+export interface RasterImage {
+  id: string;
+  dataUrl: string;
+  width: number;
+  height: number;
+  gray: string;
 }
 export interface Shape {
+  image?: RasterImage;
   layerId?: string;
   color?: string;
   operation?: Layer;
@@ -67,6 +88,7 @@ export interface ShapeParameters {
   holeDiameter?: number;
 }
 export interface MachineProfile {
+  autoHome?: boolean;
   id: string;
   name: string;
   width: number;

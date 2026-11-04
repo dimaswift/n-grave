@@ -1,3 +1,4 @@
+import { DEFAULT_IMAGE, validateImageSettings } from "./raster";
 import type { Layer, Shape } from "./types";
 export const PALETTE = [
   "#557345",
@@ -22,15 +23,26 @@ export function createLayer(index = 0): Layer {
     spacing: 0.5,
     angle: 0,
     orientations: 1,
-    dotSpacing: 1,
-    dotLength: 0.15,
+    overscan: 0,
+    image: { ...DEFAULT_IMAGE },
   };
 }
 export function validateLayers(value: unknown): Layer[] {
   if (!Array.isArray(value) || !value.length || value.length > 128)
     throw new Error("Use between 1 and 128 layers.");
+  value = value.map((l) => {
+    if (!l || typeof l !== "object") return l;
+    const { dotSpacing: _spacing, dotLength: _length, ...rest } = l;
+    return {
+      ...rest,
+      ...(l.mode === "dots" ? { mode: "trace", enabled: false } : {}),
+      overscan: l.overscan ?? 0,
+      image: l.image ?? { ...DEFAULT_IMAGE },
+    };
+  });
+  const normalized = value as Layer[];
   const ids = new Set<string>();
-  for (const l of value) {
+  for (const l of normalized) {
     if (
       !l ||
       typeof l.id !== "string" ||
@@ -40,7 +52,7 @@ export function validateLayers(value: unknown): Layer[] {
       !l.name.trim() ||
       l.name.length > 100 ||
       !/^#[0-9a-f]{6}$/i.test(l.color) ||
-      !["trace", "fill", "dots"].includes(l.mode) ||
+      !["trace", "fill"].includes(l.mode) ||
       typeof l.enabled !== "boolean" ||
       typeof l.dimmed !== "boolean"
     )
@@ -54,21 +66,16 @@ export function validateLayers(value: unknown): Layer[] {
       ["spacing", 0.01, 1000],
       ["angle", -360, 360],
       ["orientations", 1, 8],
-      ["dotSpacing", 0.02, 1000],
-      ["dotLength", 0.01, 1000],
+      ["overscan", 0, 100],
     ] as const) {
       if (!Number.isFinite(l[key]) || l[key] < min || l[key] > max)
         throw new Error(`Layer ${l.name}: invalid ${key}.`);
     }
-    if (
-      ![l.order, l.passes, l.orientations].every(Number.isInteger) ||
-      l.dotLength > l.dotSpacing
-    )
-      throw new Error(
-        "Use whole-number order, passes and orientations; dot length must not exceed dot spacing.",
-      );
+    if (![l.order, l.passes, l.orientations].every(Number.isInteger))
+      throw new Error("Use whole-number order, passes and orientations.");
+    validateImageSettings(l.image);
   }
-  return value;
+  return normalized;
 }
 /** Retain legacy per-object settings by creating a layer for each distinct operation. */
 export function migrateLayers(shapes: Shape[], existing: Layer[] = []) {
@@ -98,8 +105,7 @@ export function migrateLayers(shapes: Shape[], existing: Layer[] = []) {
   return { shapes: next, layers };
 }
 export function applyLayers(shapes: Shape[], layers: Layer[]): Shape[] {
-  validateLayers(layers);
-  const sorted = [...layers].sort((a, b) => a.order - b.order);
+  const sorted = [...validateLayers(layers)].sort((a, b) => a.order - b.order);
   return sorted.flatMap((layer) =>
     shapes
       .filter((s) => s.layerId === layer.id)

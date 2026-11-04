@@ -1,3 +1,6 @@
+import ImageAdjustments from "./components/ImageAdjustments";
+import { importImage } from "./core/image-import";
+import { usePreparedJob, type JobInput } from "./components/usePreparedJob";
 import { applyLayers, migrateLayers, validateLayers } from "./core/layers";
 import { validateSettings, type SettingsBundle } from "./core/settings";
 import LayerEditor from "./components/LayerEditor";
@@ -56,6 +59,8 @@ import {
   PanelBottomOpen,
   Pencil,
   Ruler,
+  Image as ImageIcon,
+  Download,
 } from "lucide-react";
 import type {
   Shape,
@@ -66,7 +71,7 @@ import type {
   Tool,
 } from "./core/types";
 import { createShape, getLocalBounds, duplicateShape } from "./core/geometry";
-import { generateJob, frameJob } from "./core/gcode";
+import { frameJob, gcodeFile, gcodeFileName } from "./core/gcode";
 import SvgImportPanel, { type SvgInput } from "./components/SvgImportPanel";
 import {
   DEFAULT_MACHINE,
@@ -85,19 +90,21 @@ import LayerList from "./components/LayerList";
 import JobPreview from "./components/JobPreview";
 
 const iconFor = (kind: ShapeKind) =>
-  kind === "guide"
-    ? Ruler
-    : kind === "ellipse"
-      ? Circle
-      : kind === "rectangle"
-        ? Square
-        : kind === "gear"
-          ? Cog
-          : kind === "line"
-            ? Minus
-            : kind === "svg"
-              ? Upload
-              : Route;
+  kind === "image"
+    ? ImageIcon
+    : kind === "guide"
+      ? Ruler
+      : kind === "ellipse"
+        ? Circle
+        : kind === "rectangle"
+          ? Square
+          : kind === "gear"
+            ? Cog
+            : kind === "line"
+              ? Minus
+              : kind === "svg"
+                ? Upload
+                : Route;
 const round = (n: number) => Math.round(n * 1000) / 1000;
 const time = (s: number) =>
   `${Math.floor(s / 60)
@@ -325,7 +332,7 @@ export default function App() {
       DEFAULT_MACHINE,
     ]);
     return Array.isArray(p) && p.length && p.every(validMachine)
-      ? p
+      ? p.map((m) => ({ ...m, autoHome: m.autoHome !== false }))
       : [DEFAULT_MACHINE];
   });
   const [profileId, setProfileId] = useState(() =>
@@ -336,7 +343,13 @@ export default function App() {
     controller.subscribe,
     controller.getSnapshot,
   );
-  const busy = ["running", "paused", "finishing"].includes(state.job.status);
+  const busy = [
+    "running",
+    "paused",
+    "finishing",
+    "homing-before",
+    "homing-after",
+  ].includes(state.job.status);
   const [tool, setTool] = useState<Tool>("select");
   const [rightTab, setRightTab] = useState<"object" | "machine" | "layers">(
     "object",
@@ -352,7 +365,15 @@ export default function App() {
   const [cursor, setCursor] = useState<Point | null>(null);
   const [target, setTarget] = useState<Point | null>(null);
   const [modal, updateModal] = useState<
-    "machine" | "connect" | "code" | "job" | "help" | "svg" | "settings" | null
+    | "machine"
+    | "connect"
+    | "code"
+    | "job"
+    | "help"
+    | "svg"
+    | "settings"
+    | "image"
+    | null
   >(null);
   const importRequest = useRef(0);
   const setModal = (next: typeof modal) => {
@@ -360,9 +381,13 @@ export default function App() {
     if (
       next !== "job" &&
       next !== "connect" &&
-      !["running", "paused", "finishing"].includes(
-        controller.getSnapshot().job.status,
-      )
+      ![
+        "running",
+        "paused",
+        "finishing",
+        "homing-before",
+        "homing-after",
+      ].includes(controller.getSnapshot().job.status)
     )
       setFixtureId(null);
     updateModal(next);
@@ -398,6 +423,13 @@ export default function App() {
   >([]);
   const [, historyVersion] = useState(0);
   const fileRef = useRef<HTMLInputElement>(null);
+  const imageFileRef = useRef<HTMLInputElement>(null);
+  const [imageLayerId, setImageLayerId] = useState<string | null>(null);
+  const imageLayer = layers.find((l) => l.id === imageLayerId);
+  const openImageAdjustments = (id: string) => {
+    setImageLayerId(id);
+    setModal("image");
+  };
   const logsRef = useRef<HTMLDivElement>(null);
   const activeGuides = guides.filter((s) => s.machineId === machine.id);
   const allShapes = [...activeGuides, ...shapes];
@@ -420,8 +452,9 @@ export default function App() {
         : s,
     );
     if (busy) return false;
+    importRequest.current++;
     try {
-      validateLayers(nextLayers);
+      nextLayers = validateLayers(nextLayers);
       validateShapes(next);
       validateShapes(nextGuides);
     } catch (error) {
@@ -623,44 +656,51 @@ export default function App() {
     modal === "job" || modal === "connect" || busy
       ? activeGuides.find((g) => g.id === fixtureId)
       : undefined;
-  const prepared = useMemo(() => {
-    try {
-      return {
-        job: generateJob(
-          fixture
-            ? [
-                {
-                  ...fixture,
-                  ...fixtureSettings,
-                  kind: "svg",
-                  visible: true,
-                  dimmed: false,
-                  operation: undefined,
-                },
-              ]
-            : effectiveShapes,
-          machine,
-          {
-            dryRun,
-            startPosition:
-              state.connected && state.workPositionKnown
-                ? state.position
-                : undefined,
-          },
-        ),
-        error: null,
-      };
-    } catch (e) {
-      return { job: null, error: e instanceof Error ? e.message : String(e) };
-    }
-  }, [
-    effectiveShapes,
-    fixture,
-    fixtureSettings,
-    machine,
-    dryRun,
-    modal === "job",
-  ]);
+  const jobInput = useMemo<JobInput>(
+    () => ({
+      shapes: fixture
+        ? [
+            {
+              ...fixture,
+              ...fixtureSettings,
+              kind: "svg",
+              visible: true,
+              dimmed: false,
+              operation: undefined,
+            },
+          ]
+        : effectiveShapes,
+      machine,
+      options: {
+        dryRun,
+        startPosition:
+          machine.autoHome === false &&
+          state.connected &&
+          state.workPositionKnown
+            ? state.position
+            : undefined,
+      },
+    }),
+    [
+      effectiveShapes,
+      fixture,
+      fixtureSettings,
+      machine,
+      dryRun,
+      modal === "job",
+    ],
+  );
+  const prepared = usePreparedJob(jobInput);
+  const exportGcode = () => {
+    if (!prepared.job) return;
+    const name = fixture
+      ? `${projectName || "Untitled"} ${fixture.name}`
+      : projectName || "Untitled";
+    downloadFile(
+      gcodeFileName(name, dryRun),
+      gcodeFile(prepared.job, { name, machine, dryRun }),
+    );
+  };
   const saveProject = () =>
     downloadFile(
       `${projectName || "Untitled"}.ngrave`,
@@ -678,13 +718,41 @@ export default function App() {
       return;
     }
     try {
-      if (file.size > 5_000_000) throw new Error("Import files up to 5 MB.");
+      if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name)) {
+        const imported = await importImage(file, machine);
+        if (
+          token !== importRequest.current ||
+          [
+            "running",
+            "paused",
+            "finishing",
+            "homing-before",
+            "homing-after",
+          ].includes(controller.getSnapshot().job.status)
+        )
+          return;
+        if (commit([...shapes, imported])) {
+          setSelectedId(imported.id);
+          setTool("select");
+          setRightTab("object");
+          setNotice(
+            "Image imported. Use Adjust images on its layer to choose grayscale or dithering.",
+          );
+        }
+        return;
+      }
+      if (file.size > 40_000_000)
+        throw new Error("Import project files up to 40 MB.");
       const text = await file.text();
       if (token !== importRequest.current) return;
       if (
-        ["running", "paused", "finishing"].includes(
-          controller.getSnapshot().job.status,
-        )
+        [
+          "running",
+          "paused",
+          "finishing",
+          "homing-before",
+          "homing-after",
+        ].includes(controller.getSnapshot().job.status)
       ) {
         setNotice("Finish or stop the current job before importing artwork.");
         return;
@@ -694,7 +762,7 @@ export default function App() {
         setModal("svg");
       } else {
         if (!/\.(ngrave|json)$/i.test(file.name))
-          throw new Error("Choose an SVG or .ngrave project file.");
+          throw new Error("Choose an image, SVG or .ngrave project file.");
         const p = JSON.parse(text);
         if (![1, 2].includes(p.version))
           throw new Error("Unsupported project version.");
@@ -890,6 +958,13 @@ export default function App() {
             }}
           >
             <Upload size={15} /> Import SVG
+          </button>
+          <button
+            className="top-quiet"
+            disabled={busy}
+            onClick={() => imageFileRef.current?.click()}
+          >
+            <Upload size={15} /> Import image
           </button>
           <button className="top-quiet" onClick={saveProject}>
             <Save size={15} /> Save project
@@ -1161,7 +1236,11 @@ export default function App() {
                 <span className="tiny-label">JOB CONTROL</span>
                 <h3>
                   {busy
-                    ? "Job in progress"
+                    ? state.job.status === "homing-before"
+                      ? "Homing before job"
+                      : state.job.status === "homing-after"
+                        ? "Homing after job"
+                        : "Job in progress"
                     : state.job.status === "completed"
                       ? "Job complete"
                       : state.job.status === "stopped"
@@ -1195,11 +1274,13 @@ export default function App() {
                     {state.job.total.toLocaleString()} commands accepted
                   </span>
                   <strong>
-                    {state.job.status === "finishing"
-                      ? "Finishing motion"
-                      : state.job.status === "completed"
-                        ? "Completed"
-                        : `${percentage}%`}
+                    {state.job.status.startsWith("homing")
+                      ? "Homing"
+                      : state.job.status === "finishing"
+                        ? "Finishing motion"
+                        : state.job.status === "completed"
+                          ? "Completed"
+                          : `${percentage}%`}
                   </strong>
                 </div>
               </div>
@@ -1233,6 +1314,7 @@ export default function App() {
                   <>
                     <button
                       className="button secondary"
+                      disabled={state.job.status.startsWith("homing")}
                       onClick={() =>
                         act(() =>
                           state.job.status === "paused"
@@ -1264,6 +1346,7 @@ export default function App() {
                         act(() =>
                           controller.startJob(
                             frameJob(effectiveShapes, machine).lines,
+                            { autoHome: false },
                           ),
                         )
                       }
@@ -1387,6 +1470,12 @@ export default function App() {
             )}
             {rightTab === "layers" ? (
               <LayerEditor
+                imageCount={
+                  shapes.filter(
+                    (s) => s.kind === "image" && s.layerId === activeLayer.id,
+                  ).length
+                }
+                onAdjustImages={() => openImageAdjustments(activeLayer.id)}
                 layers={layers}
                 activeId={activeLayer.id}
                 onActive={setActiveLayerId}
@@ -1498,6 +1587,14 @@ export default function App() {
                       </button>
                     </div>
                   </section>
+                  {selected.kind === "image" && (
+                    <button
+                      className="button secondary edit-source"
+                      onClick={() => openImageAdjustments(selected.layerId!)}
+                    >
+                      Adjust images in layer
+                    </button>
+                  )}
                   <ParameterPanel
                     shape={selected}
                     onChange={update}
@@ -1800,12 +1897,52 @@ export default function App() {
         type="file"
         ref={fileRef}
         className="hidden"
-        accept=".svg,.ngrave,.json"
+        accept=".svg,.ngrave,.json,.png,.jpg,.jpeg,.webp,.bmp,.gif"
         onChange={(e) => {
           if (e.target.files?.[0]) void importFile(e.target.files[0]);
           e.target.value = "";
         }}
       />
+      <input
+        type="file"
+        hidden
+        ref={imageFileRef}
+        accept=".png,.jpg,.jpeg,.webp,.bmp,.gif"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void importFile(file);
+        }}
+      />
+      {modal === "image" && imageLayer && (
+        <Modal
+          title="Image adjustments"
+          subtitle={`${imageLayer.name} · layer-wide processing`}
+          wide
+          onClose={() => setModal(null)}
+        >
+          <ImageAdjustments
+            layer={imageLayer}
+            images={shapes.filter(
+              (s) => s.kind === "image" && s.layerId === imageLayer.id,
+            )}
+            selectedIds={selectedIds}
+            onClose={() => setModal(null)}
+            onApply={(image) => {
+              if (
+                commit(
+                  shapes,
+                  guides,
+                  layers.map((l) =>
+                    l.id === imageLayer.id ? { ...l, image } : l,
+                  ),
+                )
+              )
+                setModal(null);
+            }}
+          />
+        </Modal>
+      )}
       {draggingFile && (
         <div className="file-drag-overlay">
           <Upload size={45} strokeWidth={1.3} />
@@ -2122,6 +2259,27 @@ export default function App() {
                 }
               />
             </div>
+            <label className="dry-run">
+              <input
+                aria-label="Auto-home before and after jobs"
+                type="checkbox"
+                checked={machineDraft.autoHome !== false}
+                onChange={(e) =>
+                  setMachineDraft({
+                    ...machineDraft,
+                    autoHome: e.target.checked,
+                  })
+                }
+              />
+              <div>
+                <strong>Auto-home before and after jobs</strong>
+                <span>
+                  Requires configured homing switches and GRBL $22=1. Keeps the
+                  existing G54 work offset. Frame and manual moves do not
+                  auto-home.
+                </span>
+              </div>
+            </label>
             <label className="full-label">
               BAUD RATE
               <select
@@ -2272,6 +2430,11 @@ export default function App() {
           <div className="job-review">
             <div className="job-review-summary">
               <span className="tiny-label">JOB SUMMARY</span>
+              {prepared.pending && (
+                <p className="section-note" role="status">
+                  Preparing image pixels and machine paths…
+                </p>
+              )}
               <h3>Geometry, ready for motion.</h3>
               <div className="review-stats">
                 <span>
@@ -2379,6 +2542,11 @@ export default function App() {
                     ))}
                 </div>
               )}
+              <p className="section-note">
+                {machine.autoHome !== false
+                  ? "Auto-home enabled: home before engraving and after successful completion. Homing motion is controlled by firmware and is not drawn here. The first preview travel starts at work zero; actual post-home position may differ."
+                  : "Auto-home disabled for this machine."}
+              </p>
               <label className="dry-run">
                 <input
                   type="checkbox"
@@ -2410,7 +2578,7 @@ export default function App() {
               job={prepared.job}
               machine={machine}
               guides={activeGuides}
-              name={projectName}
+              onExport={exportGcode}
             />
           </div>
           <footer className="modal-footer">
@@ -2423,15 +2591,33 @@ export default function App() {
                     ? "Laser traces the selected fixture."
                     : "Laser uses each layer’s power, speed and mode."}
             </span>
+            <button
+              className="button secondary"
+              disabled={!prepared.job}
+              title={
+                machine.autoHome !== false
+                  ? "Save a .nc G-code file to run from an SD card or another sender. It homes ($H) before and after the job; set G54 work zero once beforehand."
+                  : "Save a .nc G-code file to run from an SD card or another sender. Auto-home is off for this machine, so home and set work zero before running."
+              }
+              onClick={exportGcode}
+            >
+              <Download size={15} /> Export G-code
+            </button>
             {state.connected ? (
               <button
                 className="button primary"
-                disabled={!prepared.job || busy || state.state !== "Idle"}
+                disabled={
+                  !prepared.job ||
+                  busy ||
+                  (state.state !== "Idle" &&
+                    !(machine.autoHome !== false && state.state === "Alarm"))
+                }
                 onClick={() => {
                   if (prepared.job)
                     act(async () => {
-                      await controller.startJob(prepared.job!.lines);
+                      const task = controller.startJob(prepared.job!.lines);
                       setModal(null);
+                      await task;
                     });
                 }}
               >

@@ -94,6 +94,7 @@ export class SimulatorTransport implements MachineTransport {
       this.line(`$30=${this.maxPower}`);
       this.line("$31=0");
       this.line("$32=1");
+      this.line("$22=1");
       this.line("$10=1");
       this.line("$13=0");
     } else if (line === "$I") this.line("[VER:1.1h.N-GRAVE:SIMULATOR]");

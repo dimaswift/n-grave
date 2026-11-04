@@ -180,6 +180,48 @@ export default function WorkspaceCanvas(props: Props) {
   const [view, setView] = useState<View>({ scale: 2, x: 80, y: 470 });
   const viewRef = useRef(view);
   viewRef.current = view;
+  const [imageSources, setImageSources] = useState<
+    Map<string, HTMLCanvasElement>
+  >(new Map());
+  const imageKey = shapes
+    .filter((s) => s.image)
+    .map((s) => s.image!.id)
+    .join(",");
+  useEffect(() => {
+    let cancelled = false;
+    const images = [
+      ...new Map(
+        shapes.filter((s) => s.image).map((s) => [s.image!.id, s.image!]),
+      ).values(),
+    ];
+    void Promise.all(
+      images.map(
+        (im) =>
+          new Promise<[string, HTMLCanvasElement] | null>((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              const c = document.createElement("canvas");
+              c.width = im.width;
+              c.height = im.height;
+              c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+              resolve([im.id, c]);
+            };
+            img.onerror = () => resolve(null);
+            img.src = im.dataUrl;
+          }),
+      ),
+    ).then((entries) => {
+      if (!cancelled)
+        setImageSources(
+          new Map(
+            entries.filter((e): e is [string, HTMLCanvasElement] => e !== null),
+          ),
+        );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [imageKey]);
   const [draft, setDraft] = useState<Shape[]>([]);
   const [marquee, setMarquee] = useState<Extract<
     Interaction,
@@ -433,6 +475,23 @@ export default function WorkspaceCanvas(props: Props) {
     );
     let previous = machinePosition ?? { x: 0, y: 0 };
     for (const shape of visibleShapes) {
+      const source = shape.image && imageSources.get(shape.image.id);
+      if (source) {
+        const b = getLocalBounds(shape),
+          layer = props.layers?.find((l) => l.id === shape.layerId);
+        const corners = [
+          { x: b.minX, y: b.maxY },
+          { x: b.maxX, y: b.maxY },
+          { x: b.maxX, y: b.minY },
+          { x: b.minX, y: b.minY },
+        ].map((p) => screen(transform(p, shape), view));
+        commands.push({
+          type: "image",
+          source,
+          corners,
+          opacity: shape.dimmed || layer?.dimmed?.valueOf() ? 0.24 : 1,
+        });
+      }
       for (const path of worldPaths(shape)) {
         if (!path.points.length) continue;
         if (showTravel && !props.jobMoves && shape.kind !== "guide")
@@ -465,18 +524,10 @@ export default function WorkspaceCanvas(props: Props) {
           base[0],
           base[1],
           base[2],
-          base[3] * (shape.dimmed || layer?.dimmed ? 0.24 : 1),
+          base[3] *
+            (shape.dimmed || layer?.dimmed ? 0.24 : 1) *
+            (path.power ?? 1),
         ];
-        if (shape.operation?.mode === "dots" && path.points.length === 2) {
-          const p = screen(
-            {
-              x: (path.points[0].x + path.points[1].x) / 2,
-              y: (path.points[0].y + path.points[1].y) / 2,
-            },
-            view,
-          );
-          rect(p.x - 1.5, p.y - 1.5, 3, 3, color);
-        }
         for (let i = 1; i < path.points.length; i++)
           worldLine(
             path.points[i - 1],
@@ -794,6 +845,7 @@ export default function WorkspaceCanvas(props: Props) {
     machine.width,
     machine.height,
     visibleShapes,
+    imageSources,
     props.layers,
     snapTarget,
     selectedId,

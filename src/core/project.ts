@@ -1,5 +1,6 @@
 import type { MachineProfile, Shape } from "./types";
 export const DEFAULT_MACHINE: MachineProfile = {
+  autoHome: true,
   id: "default",
   name: "My laser",
   width: 300,
@@ -45,11 +46,34 @@ export function validateShapes(value: unknown): Shape[] {
         "svg",
         "procedural",
         "guide",
+        "image",
       ].includes(s.kind) ||
       !Array.isArray(s.paths)
     )
       throw new Error("Invalid project object.");
     ids.add(s.id);
+    if (s.kind === "image") {
+      const im = s.image;
+      if (
+        !im ||
+        typeof im.id !== "string" ||
+        !Number.isInteger(im.width) ||
+        !Number.isInteger(im.height) ||
+        im.width < 1 ||
+        im.height < 1 ||
+        im.width * im.height > 4_000_000 ||
+        typeof im.gray !== "string" ||
+        im.gray.length !== 4 * Math.ceil((im.width * im.height) / 3) ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(im.gray) ||
+        typeof im.dataUrl !== "string" ||
+        im.dataUrl.length > 12000000 ||
+        !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(
+          im.dataUrl,
+        )
+      )
+        throw new Error("Invalid embedded image.");
+    }
+
     if (
       s.name.length > 500 ||
       (s.source !== undefined && typeof s.source !== "string") ||
@@ -104,7 +128,10 @@ export function validateShapes(value: unknown): Shape[] {
         !p ||
         !Array.isArray(p.points) ||
         p.points.length < 2 ||
-        typeof p.closed !== "boolean"
+        typeof p.closed !== "boolean" ||
+        (p.power !== undefined &&
+          (!Number.isFinite(p.power) || p.power < 0 || p.power > 1)) ||
+        (p.scan !== undefined && !Number.isSafeInteger(p.scan))
       )
         throw new Error("Invalid path.");
       for (const pt of p.points) {
@@ -120,6 +147,7 @@ export function validateShapes(value: unknown): Shape[] {
 export function validMachine(p: MachineProfile) {
   return (
     p &&
+    (p.autoHome === undefined || typeof p.autoHome === "boolean") &&
     typeof p.id === "string" &&
     typeof p.name === "string" &&
     [p.width, p.height, p.baudRate, p.maxPower, p.jogSpeed].every(

@@ -13,7 +13,7 @@ export function clipPathToBed(
   const result: ShapePath[] = [];
   let points: Point[] = [];
   const finish = () => {
-    if (points.length > 1) result.push({ points, closed: false });
+    if (points.length > 1) result.push({ ...path, points, closed: false });
     points = [];
   };
   const count = path.points.length - (path.closed ? 0 : 1);

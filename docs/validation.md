@@ -96,3 +96,19 @@ Recorded 2026-09-15 against the production build in isolated headless Chromium a
 - The dot job completed in the simulator with **110/110 commands accepted**. This verifies streaming/completion, not physical dot quality or laser exposure on material.
 
 Screenshots: `output/playwright/fill-preview-fullscreen.png`, `output/playwright/dots-preview-fullscreen.png`, `output/playwright/layers-editor-final.png`.
+
+## Raster images, overscan and automatic job homing
+
+Recorded 2026-09-24 in isolated headless Chromium against the production build at `http://127.0.0.1:5201/`. No physical engraver was connected or operated.
+
+- **163 tests pass** across 10 files. Production build, strict TypeScript/unused checks and `git diff --check` pass.
+- Raster tests cover every processing mode, deterministic binary output, grayscale tonal controls, DPI/physical sizing, orientation and alternating rows, clipping without losing grayscale power, white gaps, dry-run laser suppression, density validation and legacy dot-layer migration.
+- Overscan tests cover feed-rate laser-off extensions, machine-bed rejection, inclusion in job/frame bounds and exclusion from line tracing.
+- Controller tests cover default-on legacy profile behavior, `$22` admission, pre/post home order, G54 preservation, delayed WCO reports, explicit frame bypass, rejected homing, stop during pre-home, failed final homing and malformed-job rejection before any motion.
+- Browser imported two PNG images, displayed them as WebGPU textures and restored them after reload. Selecting the second image opened it in the layer editor; clearing selection opened the first image. All 18 processing choices ran in the preview worker: grayscale retained tones and the remaining choices produced binary pixels.
+- Linked pan and zoom produced identical transforms in both preview panes. Brightness, contrast, gamma and DPI applied to the shared layer; Cancel preserved earlier saved settings. Grayscale G-code included varying S values and laser-off overscan/gaps.
+- Project export/import restored embedded image assets without duplicating matching layers. Settings transfer retained auto-home, overscan and image-processing settings. The auto-home checkbox was checked by default and persisted when disabled/re-enabled.
+- A raster simulator job completed with **287/287 commands accepted**, then performed its post-job `$H`/G54 sequence before reporting completion. A final browser check observed pre-job `$H` before raster streaming and post-job `$H` before completion; controller tests also verify this order.
+- No application errors were reported. One Chromium Canvas2D readback performance warning came from the QA script repeatedly reading preview pixels to verify binary output.
+
+Screenshots and reproducible browser scripts are in ignored `output/playwright/`: `image-adjustments-grayscale.png`, `image-adjustments-stucki.png`, `raster-workspace.png`, `raster-job-preview.png`, and the `raster-*-flow.js` scripts. Actual image exposure, overscan margin and homing repeatability on the physical laser still require hardware acceptance.

@@ -4,6 +4,7 @@ import type { MachineTransport } from "./types";
 import type { MachineProfile } from "../core/types";
 
 const profile: MachineProfile = {
+  autoHome: false,
   id: "test",
   name: "300 × 200 mm",
   width: 300,
@@ -23,6 +24,7 @@ class FakeTransport implements MachineTransport {
   state = "Idle";
   coordinates = "MPos:12,24,0|WCO:2,4,0";
   laserMode: number | null = 1;
+  homingEnabled = 1;
   maxPower = 1000;
   reportInches = 0;
   reportStatus = true;
@@ -56,7 +58,7 @@ class FakeTransport implements MachineTransport {
       } else this.emit(`[VER:${this.version}]\r\nok\r\n`);
     } else if (text === "$$\n")
       this.emit(
-        `$13=${this.reportInches}\r\n$30=${this.maxPower}\r\n${this.laserMode === null ? "" : `$32=${this.laserMode}\r\n`}ok\r\n`,
+        `$22=${this.homingEnabled}\r\n$13=${this.reportInches}\r\n$30=${this.maxPower}\r\n${this.laserMode === null ? "" : `$32=${this.laserMode}\r\n`}ok\r\n`,
       );
     else if (data.length === 1 && data[0] === 0x18) {
       this.initializing = true;
@@ -83,14 +85,17 @@ class FakeTransport implements MachineTransport {
 }
 
 const controllers: MachineController[] = [];
-async function connected(configure?: (transport: FakeTransport) => void) {
+async function connected(
+  configure?: (transport: FakeTransport) => void,
+  autoHome = false,
+) {
   const transport = new FakeTransport();
   configure?.(transport);
   const controller = new MachineController(() => transport, {
     startupGraceMs: 0,
   });
   controllers.push(controller);
-  await controller.connect(profile, false);
+  await controller.connect({ ...profile, autoHome }, false);
   transport.writes = [];
   return { controller, transport };
 }
@@ -351,6 +356,27 @@ describe("GRBL protocol controller", () => {
     });
   });
 
+  it("does not swallow acknowledgements after a status frame whose closing > was lost", async () => {
+    const { controller, transport } = await connected();
+    await controller.startJob([
+      "G1 X38.72 Y72.129 F2000 S0",
+      "G1 X38.974 Y72.129 F2000 S900",
+    ]);
+    transport.state = "Run";
+    // One corrupted byte (the closing ">") on the serial line, then two acks,
+    // then the next intact status report.
+    transport.emit("<Run|MPos:38.700,72.125,0.000|FS:2000,0\r\nok\r\nok\r\n");
+    transport.emit("<Run|MPos:38.900,72.125,0.000|FS:2000,900>\r\n");
+    await flush();
+    expect(controller.getSnapshot().job).toMatchObject({
+      acknowledged: 2,
+      status: "finishing",
+    });
+    expect(
+      controller.getSnapshot().logs.some((log) => /Malformed/.test(log.text)),
+    ).toBe(true);
+  });
+
   it("waits for Idle after all acknowledgements before completing a job", async () => {
     const { controller, transport } = await connected();
     await controller.startJob(["G1 X10 F1000", "M5"]);
@@ -572,5 +598,113 @@ describe("GRBL protocol controller", () => {
       position: { x: 40, y: 0, z: 0 },
       job: { status: "completed", acknowledged: 40 },
     });
+  });
+});
+
+describe("automatic job homing", () => {
+  it("homes before streaming and after fresh Idle; preserves G54 without zeroing", async () => {
+    const { controller, transport } = await connected((t) => {
+      t.autoAck = true;
+    }, true);
+    const phases: string[] = [];
+    controller.subscribe(() =>
+      phases.push(controller.getSnapshot().job.status),
+    );
+    await controller.startJob(["G1 X10 F1000 S100", "M5"]);
+    await flush();
+    const commands = transport.commands();
+    expect(commands.filter((c) => c === "$H\n")).toHaveLength(2);
+    expect(commands.indexOf("$H\n")).toBeLessThan(
+      commands.indexOf("G1 X10 F1000 S100\n"),
+    );
+    expect(commands.lastIndexOf("$H\n")).toBeGreaterThan(
+      commands.indexOf("G1 X10 F1000 S100\n"),
+    );
+    expect(commands.some((c) => c.startsWith("G10"))).toBe(false);
+    expect(phases).toContain("homing-before");
+    expect(phases).toContain("homing-after");
+    expect(controller.getSnapshot().job.status).toBe("completed");
+  });
+  it("defaults legacy profiles to auto-homing and requires enabled firmware homing", async () => {
+    const transport = new FakeTransport();
+    transport.homingEnabled = 0;
+    const controller = new MachineController(() => transport, {
+      startupGraceMs: 0,
+    });
+    controllers.push(controller);
+    const { autoHome: _flag, ...legacy } = profile;
+    await controller.connect(legacy);
+    transport.writes = [];
+    await expect(controller.startJob(["G1 X10 F1000"])).rejects.toThrow(
+      "$22=1",
+    );
+    expect(transport.commands()).toEqual([]);
+  });
+  it("allows Frame to explicitly skip homing while profile auto-home remains enabled", async () => {
+    const { controller, transport } = await connected((t) => {
+      t.autoAck = true;
+    }, true);
+    await controller.startJob(["M5", "G1 X10 F1000 S0"], { autoHome: false });
+    await flush();
+    expect(transport.commands()).not.toContain("$H\n");
+    expect(controller.getSnapshot().job.status).toBe("completed");
+  });
+  it("does not send engraving if pre-job homing is rejected", async () => {
+    const { controller, transport } = await connected(undefined, true);
+    transport.onCommand = (line) => {
+      if (line === "$H\n") transport.emit("error:5\n");
+      else if (line.endsWith("\n")) transport.emit("ok\n");
+    };
+    await expect(controller.startJob(["G1 X10 F1000 S100"])).rejects.toThrow();
+    expect(transport.commands().some((c) => c.startsWith("G1"))).toBe(false);
+    expect(controller.getSnapshot().job.status).toBe("error");
+  });
+  it("stopping during pre-home invalidates the pending start and never engraves", async () => {
+    const { controller, transport } = await connected(undefined, true);
+    const start = controller.startJob(["G1 X10 F1000 S100"]).catch((e) => e);
+    transport.ack();
+    await flush();
+    expect(transport.commands()).toContain("$H\n");
+    await controller.stop();
+    await start;
+    await flush();
+    expect(transport.commands().some((c) => c.startsWith("G1"))).toBe(false);
+    expect(controller.getSnapshot().job.status).toBe("stopped");
+  });
+  it("does not report completion when final homing fails", async () => {
+    const { controller, transport } = await connected(undefined, true);
+    let homes = 0;
+    transport.onCommand = (line) => {
+      if (line === "$H\n" && ++homes === 2) transport.emit("error:5\n");
+      else if (line.endsWith("\n")) transport.emit("ok\n");
+    };
+    await controller.startJob(["G1 X10 F1000 S100", "M5"]);
+    await flush();
+    expect(controller.getSnapshot().job.status).toBe("error");
+    expect(homes).toBe(2);
+  });
+  it("waits for a fresh work offset when the first post-home report omits WCO", async () => {
+    const { controller, transport } = await connected((t) => {
+      t.autoAck = true;
+    }, true);
+    let selections = 0;
+    transport.onCommand = (line) => {
+      if (line === "G54\n" && ++selections === 1)
+        transport.coordinates = "MPos:12,24,0";
+    };
+    const start = controller.startJob(["G1 X10 F1000 S100", "M5"]);
+    await flush();
+    expect(controller.getSnapshot().job.status).toBe("homing-before");
+    expect(transport.commands().some((c) => c.startsWith("G1"))).toBe(false);
+    transport.coordinates = "MPos:12,24,0|WCO:2,4,0";
+    transport.status();
+    await start;
+    await flush();
+    expect(controller.getSnapshot().job.status).toBe("completed");
+  });
+  it("rejects malformed G-code before moving to home", async () => {
+    const { controller, transport } = await connected(undefined, true);
+    await expect(controller.startJob(["$H"])).rejects.toThrow("invalid");
+    expect(transport.commands()).toEqual([]);
   });
 });

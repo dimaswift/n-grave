@@ -1,19 +1,18 @@
 import { useState } from "react";
 import { Route, Braces, Download } from "lucide-react";
 import type { Job, MachineProfile, Shape } from "../core/types";
-import { downloadFile } from "../core/project";
 import WorkspaceCanvas from "./WorkspaceCanvas";
 const noop = () => {};
 export default function JobPreview({
   job,
   machine,
   guides,
-  name,
+  onExport,
 }: {
   job: Job | null;
   machine: MachineProfile;
   guides: Shape[];
-  name: string;
+  onExport: () => void;
 }) {
   const [view, setView] = useState<"path" | "code">("path");
   return (
@@ -34,11 +33,10 @@ export default function JobPreview({
           G-code
         </button>
         <button
-          aria-label="Download G-code"
+          aria-label="Export G-code file"
+          title="Export G-code file"
           disabled={!job}
-          onClick={() =>
-            job && downloadFile(`${name}.gcode`, job.lines.join("\n") + "\n")
-          }
+          onClick={onExport}
         >
           <Download size={15} />
         </button>
@@ -67,8 +65,7 @@ export default function JobPreview({
           </div>
           <p className="job-path-note">
             Shows the clipped program in execution order, including repeated
-            passes. The first travel starts at the reported head position when
-            connected, otherwise work zero.
+            passes. Homing is controlled separately by firmware. With auto-home enabled, the first preview travel starts at work zero; otherwise it uses the reported position when connected.
           </p>
         </>
       ) : (
@@ -79,7 +76,7 @@ export default function JobPreview({
               .slice(0, 2000)
               .join("\n") ?? "No engraving paths inside the working area."}
             {job && job.lines.length > 2000
-              ? "\n… download the full program"
+              ? "\n… export the file for the full program"
               : ""}
           </pre>
         </div>

@@ -161,7 +161,7 @@ export function worldPaths(shape: Shape): ShapePath[] {
     c = Math.cos(angle),
     s = Math.sin(angle);
   return shape.paths.map((path) => ({
-    closed: path.closed,
+    ...path,
     points: path.points.map((p) => ({
       x: shape.x + p.x * shape.scaleX * c - p.y * shape.scaleY * s,
       y: shape.y + p.x * shape.scaleX * s + p.y * shape.scaleY * c,

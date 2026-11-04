@@ -53,7 +53,11 @@ export default function LayerEditor({
   onActive,
   onChange,
   onError,
+  imageCount,
+  onAdjustImages,
 }: {
+  imageCount: number;
+  onAdjustImages: () => void;
   layers: Layer[];
   activeId: string;
   onActive: (id: string) => void;
@@ -164,7 +168,6 @@ export default function LayerEditor({
           >
             <option value="trace">Line trace</option>
             <option value="fill">Line fill</option>
-            <option value="dots">Dot work</option>
           </select>
         </label>
         <Numeric
@@ -193,26 +196,17 @@ export default function LayerEditor({
             onChange={(passes) => patch({ passes: Math.round(passes) })}
           />
         </div>
-        {layer.mode !== "trace" && (
+        {layer.mode === "fill" && (
           <>
             <div className="field-grid">
               <Numeric
-                label={layer.mode === "dots" ? "Dot spacing" : "Stroke spacing"}
-                value={layer.mode === "dots" ? layer.dotSpacing : layer.spacing}
+                label="Stroke spacing"
+                value={layer.spacing}
                 min={0.02}
                 max={1000}
                 step={0.05}
                 unit="mm"
-                onChange={(n) =>
-                  patch(
-                    layer.mode === "dots"
-                      ? {
-                          dotSpacing: n,
-                          dotLength: Math.min(n, layer.dotLength),
-                        }
-                      : { spacing: n },
-                  )
-                }
+                onChange={(spacing) => patch({ spacing })}
               />
               <Numeric
                 label="Fill angle"
@@ -223,53 +217,52 @@ export default function LayerEditor({
                 onChange={(angle) => patch({ angle })}
               />
             </div>
-            {layer.mode === "fill" ? (
-              <>
-                <div className="selection-actions">
-                  <button onClick={() => patch({ angle: 0, orientations: 1 })}>
-                    Horizontal
-                  </button>
-                  <button onClick={() => patch({ angle: 90, orientations: 1 })}>
-                    Vertical
-                  </button>
-                  <button onClick={() => patch({ angle: 0, orientations: 2 })}>
-                    Both
-                  </button>
-                </div>
-                <Numeric
-                  label="Orientations"
-                  value={layer.orientations}
-                  min={1}
-                  max={8}
-                  onChange={(orientations) =>
-                    patch({ orientations: Math.round(orientations) })
-                  }
-                />
-                <p className="section-note">
-                  Orientations are evenly spaced over 180°. Closed subpaths use
-                  even-odd filling so holes stay empty.
-                </p>
-              </>
-            ) : (
-              <>
-                <Numeric
-                  label="Dot length"
-                  value={layer.dotLength}
-                  min={0.01}
-                  max={layer.dotSpacing}
-                  step={0.01}
-                  unit="mm"
-                  onChange={(dotLength) => patch({ dotLength })}
-                />
-                <p className="section-note">
-                  Short powered strokes while moving. Dot length and speed set
-                  exposure; power sets intensity. The preview shows every stroke
-                  and laser-off move.
-                </p>
-              </>
-            )}
+            <div className="selection-actions">
+              <button onClick={() => patch({ angle: 0, orientations: 1 })}>
+                Horizontal
+              </button>
+              <button onClick={() => patch({ angle: 90, orientations: 1 })}>
+                Vertical
+              </button>
+              <button onClick={() => patch({ angle: 0, orientations: 2 })}>
+                Both
+              </button>
+            </div>
+            <Numeric
+              label="Orientations"
+              value={layer.orientations}
+              min={1}
+              max={8}
+              onChange={(orientations) =>
+                patch({ orientations: Math.round(orientations) })
+              }
+            />
           </>
         )}
+        <Numeric
+          label="Overscan"
+          value={layer.overscan}
+          min={0}
+          max={100}
+          step={0.1}
+          unit="mm"
+          onChange={(overscan) => patch({ overscan })}
+        />
+        <p className="section-note">
+          Laser-off lead-in and lead-out for hatch and image scanlines. Zero
+          disables overscan. Leave this much space around your artwork.
+        </p>
+        <button
+          className="button secondary"
+          disabled={!imageCount}
+          onClick={onAdjustImages}
+        >
+          Adjust images ({imageCount})
+        </button>
+        <p className="section-note">
+          Images always raster scan using this layer’s image adjustments, speed
+          and power. Vector mode applies to geometric shapes.
+        </p>
         <p className="section-note">
           Settings apply to every object assigned to this layer. Layers run in
           numerical order. Dimmed layers still engrave; disabled layers do not.

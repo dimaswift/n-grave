@@ -7,10 +7,13 @@ export interface MachineSnapshot {
   position: { x: number; y: number; z: number };
   workPositionKnown: boolean;
   firmware: string;
+  homingEnabled: boolean | null;
   laserMode: boolean | null;
   firmwareMaxPower: number | null;
   job: {
     status:
+      | "homing-before"
+      | "homing-after"
       | "idle"
       | "running"
       | "paused"

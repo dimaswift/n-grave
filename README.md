@@ -36,13 +36,13 @@ The working-area check is a check against the configured G54 rectangle. Accurate
 - WebGPU paths, grid, rulers, selection and corner resizing; cursor-centered zoom and pan.
 - Rectangles, ellipses, lines, spirals, and decorative gear outlines.
 - Position, width/height, rotation, visibility, duplicate/delete, undo/redo.
-- Persistent colored layers with execution order, speed, power and passes; line trace, hatch fill and moving dot work.
+- Persistent colored layers with execution order, speed, power and passes; line trace, hatch fill and layer-wide raster image processing.
 - Sandboxed JavaScript with editable examples, execution timeout and output limits.
 - SVG upload, paste and drop with bed preview, placement, resizing, and editable outlines.
 - Locally saved drafts, `.ngrave` JSON import/export, and `.gcode` download.
 - Simulator using the same controller/acknowledgement path as USB.
 
-Gear presets are decorative radial tooth profiles, not engineering-grade involute gears. Raster/image processing is intentionally outside this milestone.
+Gear presets are decorative radial tooth profiles, not engineering-grade involute gears. Image import, grayscale and dithering are supported.
 
 ## SVG import
 
@@ -52,7 +52,7 @@ Choose **One object** to move and resize the whole design together, or **Separat
 
 Supported geometry includes paths, rectangles (including rounded corners), circles, ellipses, lines, polygons, and polylines. Physical units, `viewBox`, nested SVG transforms, local `<use>` references and symbols, and common tag/class/ID styles are respected. Curves use bounded flattening; separate path moves remain separate laser-off travels. Unitless and `px` dimensions use 96 pixels per inch.
 
-The imported geometry contains vector outlines and stroke centerlines; stroke widths are not expanded. Assign closed geometry to a Line fill or Dot work layer to fill it. SVG paint styles do not choose engraving mode automatically. Dashed strokes become continuous paths with a warning. Visible text, raster images, clipping/masks, filters, markers, and unsupported CSS transforms are skipped with warnings while supported geometry remains available. Convert those features to plain paths before importing when they are needed. Advanced CSS rules, percentage lengths, invalid files, and excessive complexity are rejected; files are limited to 2 MB. SVG source stays detached from the page and external resources are not loaded.
+The imported geometry contains vector outlines and stroke centerlines; stroke widths are not expanded. Assign closed geometry to a Line fill layer to fill it. SVG paint styles do not choose engraving mode automatically. Dashed strokes become continuous paths with a warning. SVG-embedded raster images, visible text, clipping/masks, filters, markers, and unsupported CSS transforms are skipped with warnings while supported geometry remains available. Import raster images separately with **Import image**. Convert other unsupported SVG features to plain paths when they are needed. Advanced CSS rules, percentage lengths, invalid files, and excessive complexity are rejected; files are limited to 2 MB. SVG source stays detached from the page and external resources are not loaded.
 
 ## Selection and layers
 
@@ -64,19 +64,52 @@ Use **Select** to drag an empty-area box around shapes. **Shift-click** (or Cmd/
 
 ### Operation layers and fill modes
 
-Open **Layers** to add layers, choose a name and color, set numerical **Run order**, and edit speed (mm/min), power (%) and passes. Shapes use their assigned layer settings. New shapes and SVG imports use the active layer. Existing drafts migrate their original speed/power/passes into layers without discarding those values.
+Open **Layers** to add layers, choose a name and color, set numerical **Run order**, and edit speed (mm/min), power (%) and passes. Shapes use their assigned layer settings. New shapes, SVG imports and raster images use the active layer. Existing drafts migrate their original speed/power/passes into layers without discarding those values.
 
 - **Line trace** follows the original paths.
 - **Line fill** generates parallel strokes with spacing in mm. Choose horizontal, vertical, both, or a starting angle and 1–8 orientations spaced over 180°.
-- **Dot work** uses a grid with spacing in mm and short powered strokes of a chosen length. Speed and dot length determine nominal exposure; power controls intensity. The laser remains off while moving between dots. Preview markers are enlarged to make small dots visible; G-code retains the specified physical stroke length.
 
-Fill uses the even-odd rule across closed subpaths, so nested contours form holes regardless of winding. Open paths must be placed on a trace layer; mixed open/closed objects should be separated first. Separate overlapping objects fill independently. Dense jobs are bounded to 100,000 generated strokes and 200,000 points/moves across passes; increase spacing or simplify geometry when a limit is reached.
+The former procedural **Dot work** mode has been removed. Saved dot layers migrate to disabled trace layers, preserving their shapes; choose the desired vector mode and enable them explicitly.
 
-Dot programs use `M4` and motion-associated `S` changes (`S0` in gaps), avoiding a stop/start mode change at every dot. This follows the [GRBL laser-mode protocol](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Laser-Mode). Dots are short moving marks, not stationary timed burns; the material and controller determine their physical appearance.
+Fill uses the even-odd rule across closed subpaths, so nested contours form holes regardless of winding. Open paths must be placed on a trace layer; mixed open/closed objects should be separated first. Separate overlapping objects fill independently. Hatch generation is limited to 100,000 strokes; the full job is bounded to 1,000,000 points/moves and 1.5 million commands. Increase spacing or simplify geometry when a limit is reached.
+
+### Overscan
+
+Set **Layers → Overscan** in millimeters. It adds laser-off lead-in and lead-out travel at engraving speed on each hatch or image scanline, allowing acceleration and deceleration outside the mark. Zero disables it. Travel through holes and white image pixels is also laser-off. Overscan is ignored for vector tracing. If the required travel would leave the bed, preparation gives an error: move the artwork inward or reduce overscan. Frame bounds include overscan. See the [LightBurn explanation of overscanning](https://docs.lightburnsoftware.com/2.2/Explainers/Overscanning/) for the motion principle.
+
+## Images and layer adjustments
+
+Use **Import image** or drop a PNG, JPEG, WebP, BMP or GIF onto the workspace. GIF import uses its first frame. Images behave like other artwork: move, resize, rotate, assign layers, fit guides and include them in selections. Their source textures render with WebGPU, with a Canvas 2D fallback.
+
+Choose **Layers → Adjust images** (or **Adjust images in layer** in an image’s inspector). The full-window editor opens the selected image belonging to that layer, or the first image if none is selected. Choose a different preview image from the dropdown. Original and processed images appear side by side with linked dragging and wheel zoom; **Fit images** and **1:1 pixels** provide quick inspection. **Apply to layer** changes every image assigned to the layer; **Cancel** discards the adjustments.
+
+Controls include **brightness**, **contrast**, **gamma**, **DPI**, inversion and the error-diffusion traversal direction. Threshold is adjustable for threshold and error-diffusion modes. Higher gamma brightens midtones. DPI controls output sampling and row spacing; nominal pixel size is `25.4 / DPI` mm. Dimensions are rounded to whole pixels, preserving the physical artwork bounds. Preview processing and engraving use the same deterministic pipeline.
+
+Available processing modes:
+
+| Family                   | Modes                                                                                                                      |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Continuous tone / binary | Grayscale (variable power), Threshold                                                                                      |
+| Error diffusion          | Floyd–Steinberg, False Floyd–Steinberg, Jarvis–Judice–Ninke, Stucki, Atkinson, Burkes, Sierra, Two-row Sierra, Sierra Lite |
+| Ordered                  | Bayer 2 × 2, 4 × 4, 8 × 8, 16 × 16                                                                                         |
+| Clustered patterns       | Radially ranked clustered dots, 4 × 4 and 8 × 8                                                                            |
+| Noise                    | Repeatable random dithering                                                                                                |
+
+The diffusion matrices follow the algorithms documented in [Tanner Helland’s dithering reference](https://tannerhelland.com/2012/12/28/dithering-eleven-algorithms-source-code.html). Black uses the layer’s configured power, white is laser-off, and grayscale varies power proportionally between those endpoints. Image rows alternate direction. Raster processing occurs in workers, and job preparation also runs in a worker; obsolete results cannot be submitted.
+
+Image engraving is independent of a layer’s **vector** trace/fill mode, so images and vectors can share speed, power, passes and overscan while using their appropriate paths. `M4` and motion-associated `S` values change power without stopping at each pixel, following the [GRBL laser-mode protocol](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Laser-Mode).
+
+Import limits: 20 MB per image, normalized to a maximum 2048 px side / 4 million source pixels, with transparency composited on white. Original in the editor means this normalized source. Output is limited to 4 million pixels per image and 500,000 raster runs; reduce DPI or physical size if exceeded. Sources are embedded in project exports (up to 40 MB on import). Browser draft storage has a quota; if the saved indicator reports storage full, export the project before closing. Workspace settings exports contain processing settings, not image artwork.
+
+### Automatic homing
+
+**Machine → Edit machine profile → Auto-home before and after jobs** is enabled by default, including existing profiles without this field. It requires configured homing switches and firmware `$22=1`; the app verifies this setting and does not rewrite it. Homing runs laser-off before any engraving lines are streamed and after successful motion completion. The controller re-establishes G54 and waits for fresh work coordinates, retaining the existing work offset; it does not zero the work area automatically. See [GRBL homing commands](https://github.com/gnea/grbl/wiki/Grbl-v1.1-Commands).
+
+Progress shows the homing phase, and completion waits for final homing. Stop/reset can cancel a homing job; pause is disabled during homing. An error or stopped job does not trigger another home. Manual controls and **Frame** do not auto-home. When streaming, the sender performs homing, so it is not part of the streamed program or drawn in the path preview. Exported `.nc` files include `$H` before and after the job instead (see below). The preview’s first travel starts at work zero with auto-home enabled; actual post-home work position depends on the machine’s homing configuration and G54 offset. Homing time is not included in the path-duration estimate.
 
 ### Transferring settings
 
-Use **Settings → Export settings** to save machines, guides, layers, active profile/layer, grid and travel preferences. **Import settings** validates a file and shows its counts before applying it. Import while disconnected. It replaces machine/guide settings and retains any layers needed by current artwork so existing engraving settings are not silently changed. Settings do not contain project artwork; **Save project** exports artwork and its layers separately. Version 1 project files remain supported.
+Use **Settings → Export settings** to save machines (including auto-home), guides, layers (including overscan and image adjustments), active profile/layer, grid and travel preferences. **Import settings** validates a file and shows its counts before applying it. Import while disconnected. It replaces machine/guide settings and retains any layers needed by current artwork so existing engraving settings are not silently changed. Settings do not contain project artwork; **Save project** exports artwork and its layers separately. Version 1 project files remain supported.
 
 ## Dynamic shapes and fixture guides
 
@@ -88,9 +121,11 @@ Dragging artwork snaps its bounding-box corners or center to nearby fixture corn
 
 ## Clipped job preview
 
-Out-of-bounds artwork remains editable. Job generation clips each contour segment to the configured G54 working rectangle, adds laser-off travels between separated pieces, and drops paths wholly outside it. Line trace does not add cuts along the bed boundary. Fill and dot strokes are generated from the closed shape interior, including holes, then clipped to the bed. Frame bounds and downloaded G-code use the same clipped geometry.
+Out-of-bounds artwork remains editable. Job generation clips each contour segment to the configured G54 working rectangle, adds laser-off travels between separated pieces, and drops paths wholly outside it. Line trace does not add cuts along the bed boundary. Fill and image strokes are generated from the closed shape interior, including holes, then clipped to the bed. Frame bounds and downloaded G-code use the same clipped geometry.
 
-**Prepare job** opens a full-window review. **Machine path** displays the actual generated sequence, including repeated passes, orange dashed laser-off travels, and direction arrows. The first travel uses the reported work position when connected (work zero otherwise). Switch to **G-code** to inspect or download the program. Guides remain visible for reference and are excluded from output.
+**Prepare job** opens a full-window review. **Machine path** displays the actual generated sequence, including repeated passes, orange dashed laser-off travels, and direction arrows. With automatic homing enabled, the preview assumes work zero for the initial travel; otherwise it uses the reported work position when connected (work zero when disconnected). Switch to **G-code** to inspect or download the program. Guides remain visible for reference and are excluded from output.
+
+**Export G-code** saves a `.nc` file for an SD card or another sender, without a connection. It contains a comment header (job bounds, estimated time and preconditions), the same program that would be streamed, and `M2`. With auto-home enabled, the file starts with `M5` and `$H` and ends with `$H` after the final `G4` dwell, since GRBL accepts `$H` only once buffered motion has finished. A file cannot verify firmware settings: laser mode (`$32=1`), homing (`$22=1`) and the G54 work offset must already be configured. Some SD-card controllers reject `$` commands inside files; test with a dry-run export first.
 
 ## Procedural JavaScript
 

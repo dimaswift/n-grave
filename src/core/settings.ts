@@ -40,5 +40,10 @@ export function validateSettings(value: unknown): SettingsBundle {
     typeof p.preferences.showTravel !== "boolean"
   )
     throw new Error("Invalid active profile or display preferences.");
-  return { ...p, layers, guides };
+  return {
+    ...p,
+    machines: p.machines.map((m) => ({ ...m, autoHome: m.autoHome !== false })),
+    layers,
+    guides,
+  };
 }

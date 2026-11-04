@@ -5,6 +5,12 @@ export interface ScreenPoint {
 }
 export type DrawCommand =
   | {
+      type: "image";
+      source: HTMLCanvasElement;
+      corners: ScreenPoint[];
+      opacity: number;
+    }
+  | {
       type: "line";
       a: ScreenPoint;
       b: ScreenPoint;
@@ -49,12 +55,99 @@ struct VertexOutput {
   return vec4f(input.color.rgb, input.color.a * coverage);
 }`;
 
+const imageShader = `
+struct View { size: vec2f, padding: vec2f }
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var imageSampler: sampler;
+@group(0) @binding(2) var imageTexture: texture_2d<f32>;
+struct Out { @builtin(position) position: vec4f, @location(0) uv: vec2f, @location(1) alpha: f32 }
+@vertex fn vertexMain(@location(0) position: vec2f,@location(1) data:vec4f)->Out {
+ var o:Out;o.position=vec4f(position.x/view.size.x*2.0-1.0,1.0-position.y/view.size.y*2.0,0.0,1.0);o.uv=data.xy;o.alpha=data.w;return o;
+}
+@fragment fn fragmentMain(i:Out)->@location(0) vec4f {let pixel=textureSample(imageTexture,imageSampler,i.uv);return vec4f(pixel.rgb,pixel.a*i.alpha);}
+`;
 /** A small retained device with one reusable vertex buffer; geometry stays in mm above this layer. */
 export class WebGPUWorkspaceRenderer {
   readonly name = "WebGPU";
   private buffer: GPUBuffer | null = null;
   private capacity = 0;
   private disposed = false;
+  private imagePipeline: GPURenderPipeline | null = null;
+  private textures = new Map<
+    HTMLCanvasElement,
+    { texture: GPUTexture; group: GPUBindGroup }
+  >();
+  private imageGroup(source: HTMLCanvasElement) {
+    if (!this.imagePipeline) {
+      const module = this.device.createShaderModule({ code: imageShader });
+      this.imagePipeline = this.device.createRenderPipeline({
+        layout: "auto",
+        vertex: {
+          module,
+          entryPoint: "vertexMain",
+          buffers: [
+            {
+              arrayStride: 32,
+              attributes: [
+                { shaderLocation: 0, offset: 0, format: "float32x2" },
+                { shaderLocation: 1, offset: 8, format: "float32x4" },
+              ],
+            },
+          ],
+        },
+        fragment: {
+          module,
+          entryPoint: "fragmentMain",
+          targets: [
+            {
+              format: navigator.gpu.getPreferredCanvasFormat(),
+              blend: {
+                color: {
+                  srcFactor: "src-alpha",
+                  dstFactor: "one-minus-src-alpha",
+                },
+                alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
+              },
+            },
+          ],
+        },
+        primitive: { topology: "triangle-list" },
+      });
+    }
+    let item = this.textures.get(source);
+    if (!item) {
+      const texture = this.device.createTexture({
+        size: [source.width, source.height],
+        format: "rgba8unorm",
+        usage:
+          GPUTextureUsage.TEXTURE_BINDING |
+          GPUTextureUsage.COPY_DST |
+          GPUTextureUsage.RENDER_ATTACHMENT,
+      });
+      this.device.queue.copyExternalImageToTexture(
+        { source },
+        { texture },
+        { width: source.width, height: source.height },
+      );
+      const group = this.device.createBindGroup({
+        layout: this.imagePipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.uniform } },
+          {
+            binding: 1,
+            resource: this.device.createSampler({
+              magFilter: "linear",
+              minFilter: "linear",
+            }),
+          },
+          { binding: 2, resource: texture.createView() },
+        ],
+      });
+      item = { texture, group };
+      this.textures.set(source, item);
+    }
+    return item.group;
+  }
   private constructor(
     private canvas: HTMLCanvasElement,
     private device: GPUDevice,
@@ -172,6 +265,13 @@ export class WebGPUWorkspaceRenderer {
     }
     const data = new Float32Array(scene.commands.length * 6 * 8);
     let cursor = 0;
+    let batchStart = 0;
+    const batches: {
+      start: number;
+      count: number;
+      source?: HTMLCanvasElement;
+    }[] = [];
+    const sources = new Set<HTMLCanvasElement>();
     const vertex = (
       x: number,
       y: number,
@@ -189,7 +289,29 @@ export class WebGPUWorkspaceRenderer {
       data[cursor++] = radius;
     };
     for (const command of scene.commands) {
-      if (command.type === "rect") {
+      if (command.type === "image") {
+        if (cursor / 8 > batchStart)
+          batches.push({ start: batchStart, count: cursor / 8 - batchStart });
+        const start = cursor / 8;
+        const uv = [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ];
+        for (const i of [0, 1, 2, 0, 2, 3])
+          vertex(
+            command.corners[i].x,
+            command.corners[i].y,
+            [uv[i][0], uv[i][1], 0, command.opacity],
+            0,
+            100,
+          );
+        batches.push({ start, count: 6, source: command.source });
+        batchStart = cursor / 8;
+        sources.add(command.source);
+        this.imageGroup(command.source);
+      } else if (command.type === "rect") {
         const { x, y, width, height, color } = command;
         vertex(x, y, color, 0, 100);
         vertex(x + width, y, color, 0, 100);
@@ -212,6 +334,13 @@ export class WebGPUWorkspaceRenderer {
         vertex(b.x - nx, b.y - ny, color, -1, radius);
       }
     }
+    if (cursor / 8 > batchStart)
+      batches.push({ start: batchStart, count: cursor / 8 - batchStart });
+    for (const [source, item] of this.textures)
+      if (!sources.has(source)) {
+        item.texture.destroy();
+        this.textures.delete(source);
+      }
     const byteSize = cursor * 4;
     if (!this.buffer || byteSize > this.capacity) {
       this.buffer?.destroy();
@@ -247,10 +376,15 @@ export class WebGPUWorkspaceRenderer {
         },
       ],
     });
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(0, this.bindGroup);
     pass.setVertexBuffer(0, this.buffer);
-    pass.draw(cursor / 8);
+    for (const batch of batches) {
+      pass.setPipeline(batch.source ? this.imagePipeline! : this.pipeline);
+      pass.setBindGroup(
+        0,
+        batch.source ? this.textures.get(batch.source)!.group : this.bindGroup,
+      );
+      pass.draw(batch.count, 1, batch.start);
+    }
     pass.end();
     this.device.queue.submit([encoder.finish()]);
   }
@@ -258,6 +392,8 @@ export class WebGPUWorkspaceRenderer {
   dispose() {
     this.disposed = true;
     this.buffer?.destroy();
+    for (const item of this.textures.values()) item.texture.destroy();
+    this.textures.clear();
     this.uniform.destroy();
     this.context.unconfigure();
     this.device.destroy();
@@ -274,7 +410,22 @@ export function renderCanvas2D(
   context.fillRect(0, 0, scene.width, scene.height);
   context.lineCap = "round";
   for (const command of scene.commands) {
-    if (command.type === "rect") {
+    if (command.type === "image") {
+      const [a, b, , d] = command.corners,
+        source = command.source;
+      context.save();
+      context.globalAlpha = command.opacity;
+      context.transform(
+        (b.x - a.x) / source.width,
+        (b.y - a.y) / source.width,
+        (d.x - a.x) / source.height,
+        (d.y - a.y) / source.height,
+        a.x,
+        a.y,
+      );
+      context.drawImage(source, 0, 0);
+      context.restore();
+    } else if (command.type === "rect") {
       context.fillStyle = css(command.color);
       context.fillRect(command.x, command.y, command.width, command.height);
     } else {

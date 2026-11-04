@@ -31,16 +31,12 @@ const ring = (x0: number, y0: number, x1: number, y1: number): ShapePath => ({
     { x: x0, y: y1 },
   ],
 });
-const setup = (
-  mode: "trace" | "fill" | "dots",
-  paths = [ring(0, 0, 10, 10)],
-) => {
+const setup = (mode: "trace" | "fill", paths = [ring(0, 0, 10, 10)]) => {
   const layer = {
     ...createLayer(),
     mode,
     spacing: 1,
-    dotSpacing: 1,
-    dotLength: 0.2,
+
     power: 20,
   };
   const shape = { ...createPathShape(paths), layerId: layer.id };
@@ -125,54 +121,11 @@ describe("layer operations", () => {
     expect(() =>
       setup("fill", [{ ...ring(0, 0, 10, 10), closed: false }]).job(),
     ).toThrow("closed shapes");
-    const { shape, layer } = setup("dots", [ring(0, 0, 300, 200)]);
-    layer.dotSpacing = 0.02;
-    layer.dotLength = 0.01;
-    expect(() =>
-      generateJob(applyLayers([shape], [layer]), DEFAULT_MACHINE),
-    ).toThrow(/many dots|100,000|200,000/);
   });
-  it("dots switch S between short motion pulses and laser-off gaps without stop/start per dot", () => {
-    const { job } = setup("dots");
-    const result = job();
-    expect(result.segmentCount).toBe(100);
-    expect(result.lines.filter((l) => l === "M4 S0")).toHaveLength(1);
-    expect(result.lines.filter((l) => l.startsWith("G0 "))).toHaveLength(1);
-    expect(
-      result.lines.filter((l) => l.startsWith("G1 ") && l.endsWith(" S200")),
-    ).toHaveLength(100);
-    expect(
-      result.lines.filter((l) => l.startsWith("G1 ") && l.endsWith(" S0")),
-    ).toHaveLength(99);
-    expect(result.lines.at(-2)).toBe("M5");
-    for (const m of result.moves.filter((m) => !m.travel))
-      expect(Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y)).toBeCloseTo(
-        0.2,
-        3,
-      );
-  });
-  it("dry run removes all powered commands, and multiple passes retain dot separation", () => {
-    const { shape, layer } = setup("dots");
-    layer.passes = 2;
-    const result = generateJob(applyLayers([shape], [layer]), machine, {
-      dryRun: true,
-    });
-    expect(
-      result.lines.some((l) => l.startsWith("M4") || l.startsWith("M3")),
-    ).toBe(false);
-    expect(
-      result.lines
-        .filter((l) => l.startsWith("G1 "))
-        .every((l) => l.endsWith(" S0")),
-    ).toBe(true);
-    expect(result.segmentCount).toBe(200);
-  });
-  it("rejects invalid layer metadata and pulse lengths", () => {
+  it("rejects invalid layer metadata and overscan", () => {
     const layer = createLayer();
     expect(() => validateLayers([{ ...layer, power: 101 }])).toThrow();
-    expect(() =>
-      validateLayers([{ ...layer, dotLength: 2, dotSpacing: 1 }]),
-    ).toThrow();
+    expect(() => validateLayers([{ ...layer, overscan: -1 }])).toThrow();
     expect(() => validateLayers([layer, layer])).toThrow();
   });
 });
