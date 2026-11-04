@@ -212,7 +212,7 @@ export default function SvgImportPanel({
     setLoading(true);
     setError("");
     try {
-      const response = await fetch("/samples/rosette-plate.svg");
+      const response = await fetch(`${import.meta.env.BASE_URL}samples/rosette-plate.svg`);
       if (!response.ok) throw new Error("The sample SVG could not be loaded.");
       const text = await response.text();
       if (!alive.current || token !== request.current) return;

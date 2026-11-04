@@ -17,6 +17,8 @@ npm run build
 npm run preview
 ```
 
+A hosted build is published at <https://dimaswift.github.io/n-grave/>. Every push to `master` runs the tests and deploys through `.github/workflows/pages.yml`, which builds with the repository's Pages base path (`--base=/n-grave/`). Pages is served over HTTPS, so Web Serial works there in Chrome or Edge. Reference public files through `import.meta.env.BASE_URL` rather than root-absolute paths.
+
 ## First session
 
 1. Open **Machine**, edit your profile, and enter the working area, baud rate, jog speed, and maximum S value matching your controller's `$30` setting.
