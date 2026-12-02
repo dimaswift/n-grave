@@ -1,4 +1,7 @@
 import { generateJob } from "./gcode";
+// Announces that the module loaded, so the page can tell a worker that never
+// started (missing script, dev server gone) from one that crashed mid-job.
+self.postMessage({ ready: true });
 self.onmessage = (event) => {
   const { shapes, machine, options } = event.data;
   try {

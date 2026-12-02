@@ -239,6 +239,22 @@ export default function LayerEditor({
             />
           </>
         )}
+        <div className="layer-flags">
+          <label>
+            <input
+              type="checkbox"
+              checked={layer.constantPower}
+              onChange={(e) => patch({ constantPower: e.target.checked })}
+            />{" "}
+            Constant power (M3)
+          </label>
+        </div>
+        <p className="section-note">
+          Off uses dynamic power (M4), which lowers power while the head slows
+          at corners and on dense curves. A diode laser can stop firing there
+          and leave gaps. Turn this on for cutting and line work; corners burn
+          slightly darker.
+        </p>
         <Numeric
           label="Overscan"
           value={layer.overscan}

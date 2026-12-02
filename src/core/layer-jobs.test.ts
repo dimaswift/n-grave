@@ -229,3 +229,70 @@ describe("fixture placement and settings", () => {
     ).toThrow();
   });
 });
+describe("laser power mode and compact vector output", () => {
+  const circle = (count: number): ShapePath => ({
+    closed: true,
+    points: Array.from({ length: count }, (_, i) => ({
+      x: 5 + 4 * Math.cos((i / count) * Math.PI * 2),
+      y: 5 + 4 * Math.sin((i / count) * Math.PI * 2),
+    })),
+  });
+  it("uses M4 dynamic power by default and M3 when constant power is on", () => {
+    const { layer, shape } = setup("trace");
+    const dynamic = generateJob(applyLayers([shape], [layer]), machine);
+    expect(dynamic.lines).toContain("M4 S200");
+    expect(dynamic.lines.some((l) => /^M3\b/.test(l))).toBe(false);
+    const constant = generateJob(
+      applyLayers([shape], [{ ...layer, constantPower: true }]),
+      machine,
+    );
+    expect(constant.lines).toContain("M3 S200");
+    expect(constant.lines.some((l) => /^M4\b/.test(l))).toBe(false);
+  });
+  it("uses M3 for fill rows too, still starting each row at S0", () => {
+    const { layer, shape } = setup("fill");
+    const job = generateJob(
+      applyLayers([shape], [{ ...layer, constantPower: true }]),
+      machine,
+    );
+    expect(job.lines).toContain("M3 S0");
+    expect(job.lines.some((l) => /^M4\b/.test(l))).toBe(false);
+  });
+  it("states F and S once per row instead of on every move", () => {
+    const { layer, shape } = setup("trace", [circle(64)]);
+    const job = generateJob(applyLayers([shape], [layer]), machine);
+    const g1 = job.lines.filter((l) => l.startsWith("G1 "));
+    expect(g1.length).toBeGreaterThan(10);
+    expect(g1[0]).toMatch(/^G1 X\S+ Y\S+ F1200 S200$/);
+    expect(g1.slice(1).every((l) => /^G1 X\S+ Y\S+$/.test(l))).toBe(true);
+  });
+  it("drops points within 0.02 mm of a straight line from vector outlines", () => {
+    const line: ShapePath = {
+      closed: false,
+      points: Array.from({ length: 50 }, (_, i) => ({
+        x: 1 + i * 0.1,
+        y: 5 + (i % 2) * 0.01,
+      })),
+    };
+    const { layer, shape } = setup("trace", [line]);
+    const job = generateJob(applyLayers([shape], [layer]), machine);
+    // G0 reaches the start; one straight burn remains.
+    expect(job.lines.filter((l) => l.startsWith("G1 "))).toHaveLength(1);
+    // A fine circle keeps its shape: every kept point is still on the circle.
+    const round = setup("trace", [circle(2000)]);
+    const moves = generateJob(
+      applyLayers([round.shape], [round.layer]),
+      machine,
+    ).moves.filter((m) => !m.travel);
+    expect(moves.length).toBeLessThan(200);
+    for (const m of moves)
+      expect(Math.hypot(m.to.x - 5, m.to.y - 5)).toBeCloseTo(4, 2);
+  });
+  it("loads layers saved before constant power existed as dynamic power", () => {
+    const { constantPower: _omit, ...legacy } = createLayer();
+    expect(validateLayers([legacy])[0].constantPower).toBe(false);
+    expect(() =>
+      validateLayers([{ ...createLayer(), constantPower: "yes" }]),
+    ).toThrow();
+  });
+});

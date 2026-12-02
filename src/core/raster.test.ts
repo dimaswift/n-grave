@@ -167,11 +167,9 @@ describe("raster and overscan G-code", () => {
       dryRun: true,
     });
     expect(result.lines.some((l) => /^M[34]/.test(l))).toBe(false);
-    expect(
-      result.lines
-        .filter((l) => l.startsWith("G1 "))
-        .every((l) => l.endsWith(" S0")),
-    ).toBe(true);
+    const g1 = result.lines.filter((l) => l.startsWith("G1 "));
+    expect(g1.some((l) => l.endsWith(" S0"))).toBe(true);
+    expect(g1.some((l) => /\bS(?!0$)/.test(l))).toBe(false);
   });
   it("adds overscan to hatch rows but never to simple line tracing", () => {
     const layer = {

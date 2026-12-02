@@ -24,6 +24,7 @@ export function createLayer(index = 0): Layer {
     angle: 0,
     orientations: 1,
     overscan: 0,
+    constantPower: false,
     image: { ...DEFAULT_IMAGE },
   };
 }
@@ -37,6 +38,7 @@ export function validateLayers(value: unknown): Layer[] {
       ...rest,
       ...(l.mode === "dots" ? { mode: "trace", enabled: false } : {}),
       overscan: l.overscan ?? 0,
+      constantPower: l.constantPower ?? false,
       image: l.image ?? { ...DEFAULT_IMAGE },
     };
   });
@@ -54,6 +56,7 @@ export function validateLayers(value: unknown): Layer[] {
       !/^#[0-9a-f]{6}$/i.test(l.color) ||
       !["trace", "fill"].includes(l.mode) ||
       typeof l.enabled !== "boolean" ||
+      typeof l.constantPower !== "boolean" ||
       typeof l.dimmed !== "boolean"
     )
       throw new Error("Invalid layer metadata.");

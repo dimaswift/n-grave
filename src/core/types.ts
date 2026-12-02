@@ -27,6 +27,8 @@ export interface Layer {
   enabled: boolean;
   dimmed: boolean;
   mode: "trace" | "fill";
+  /** M3 constant power instead of M4 dynamic power (LightBurn's "Constant Power Mode"). */
+  constantPower: boolean;
   overscan: number;
   image: ImageSettings;
   speed: number;

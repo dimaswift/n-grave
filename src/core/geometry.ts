@@ -254,3 +254,45 @@ export function regenerateShape(shape: Shape, patch: ShapeParameters): Shape {
     scaleY: 1,
   };
 }
+
+/**
+ * Drops points that lie within `tolerance` mm of the line through their
+ * neighbours (Ramer–Douglas–Peucker, iterative so long paths cannot overflow
+ * the stack). Endpoints are always kept; closed paths keep their start point.
+ */
+export function simplifyPath(path: ShapePath, tolerance: number): ShapePath {
+  const source = path.closed ? [...path.points, path.points[0]] : path.points;
+  if (source.length < 3 || tolerance <= 0) return path;
+  const keep = new Uint8Array(source.length);
+  keep[0] = keep[source.length - 1] = 1;
+  const stack: [number, number][] = [[0, source.length - 1]];
+  while (stack.length) {
+    const [start, end] = stack.pop()!;
+    const a = source[start],
+      b = source[end];
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      length = Math.hypot(dx, dy);
+    let max = -1,
+      index = -1;
+    for (let i = start + 1; i < end; i++) {
+      const p = source[i];
+      const d = length
+        ? Math.abs(dx * (a.y - p.y) - dy * (a.x - p.x)) / length
+        : Math.hypot(p.x - a.x, p.y - a.y);
+      if (d > max) {
+        max = d;
+        index = i;
+      }
+    }
+    if (index >= 0 && max > tolerance) {
+      keep[index] = 1;
+      stack.push([start, index], [index, end]);
+    }
+  }
+  const points = source.filter((_, i) => keep[i]);
+  if (path.closed) points.pop();
+  // A closed outline needs at least a triangle; keep the original otherwise.
+  if (path.closed && points.length < 3) return path;
+  return { ...path, points };
+}

@@ -92,11 +92,10 @@ describe("GRBL job generation", () => {
       generateJob(shapes, machine, { dryRun: true }),
     ]) {
       expect(job.lines.some((line) => /^M[34]\b/.test(line))).toBe(false);
-      expect(
-        job.lines
-          .filter((line) => line.startsWith("G1 "))
-          .every((line) => line.includes("S0")),
-      ).toBe(true);
+      // S is modal: it appears on a row's first move and must always be zero.
+      const g1 = job.lines.filter((line) => line.startsWith("G1 "));
+      expect(g1.some((line) => /\bS0$/.test(line))).toBe(true);
+      expect(g1.some((line) => /\bS(?!0$)/.test(line))).toBe(false);
     }
   });
   it("rejects invalid numeric values, invalid passes and empty jobs", () => {

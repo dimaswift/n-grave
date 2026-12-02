@@ -2,7 +2,13 @@ import { rasterPaths, DEFAULT_IMAGE } from "./raster";
 import { validateLayers } from "./layers";
 import { fillPaths } from "./fill";
 import { clipPathToBed } from "./clipping";
-import { boundsOfPoints, createPathShape, worldPaths } from "./geometry";
+import { orderPaths } from "./ordering";
+import {
+  boundsOfPoints,
+  createPathShape,
+  simplifyPath,
+  worldPaths,
+} from "./geometry";
 import type {
   Job,
   MachineProfile,
@@ -13,6 +19,12 @@ import type {
 } from "./types";
 
 const MAX_SEGMENTS = 1000000;
+/**
+ * Vector outlines drop points closer than this to a straight line. Far below a
+ * diode spot (~0.08 mm), it removes about a third of the tiny segments dense
+ * SVGs produce, so GRBL's planner is less likely to starve and slow down.
+ */
+const SIMPLIFY_MM = 0.02;
 const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y);
 const number = (n: number) =>
   (Object.is(n, -0) ? 0 : n).toFixed(3).replace(/\.?0+$/, "") || "0";
@@ -68,6 +80,7 @@ function preparedShapes(shapes: Shape[], machine: MachineProfile) {
         paths = rasterPaths(shape, shape.operation?.image ?? DEFAULT_IMAGE);
       else if (shape.operation && shape.operation.mode !== "trace")
         paths = fillPaths(paths, shape.operation, machine);
+      else paths = paths.map((path) => simplifyPath(path, SIMPLIFY_MM));
       paths = paths.flatMap((path) =>
         clipPathToBed(path, machine.width, machine.height),
       );
@@ -155,22 +168,56 @@ export function generateJob(
     current = p;
   };
   const footprint: Point[] = [];
+  // Traced outlines of one layer form one group, so their order can be
+  // optimised across objects; each pass then covers the whole layer. Hatch and
+  // image scanlines keep their row order.
+  type Row = { shape: Shape; paths: ShapePath[] };
+  const groups: {
+    scanning: boolean;
+    layerId?: string;
+    passes: number;
+    rows: Row[];
+  }[] = [];
   for (const { shape, paths } of prepared) {
     const scanning = shape.kind === "image" || shape.operation?.mode === "fill";
-    const rows: ShapePath[][] = [];
+    const rows: Row[] = [];
     for (const path of paths) {
       const previous = rows.at(-1);
       if (
         scanning &&
         previous &&
         path.scan !== undefined &&
-        previous[0].scan === path.scan
+        previous.paths[0].scan === path.scan
       )
-        previous.push(path);
-      else rows.push([path]);
+        previous.paths.push(path);
+      else rows.push({ shape, paths: [path] });
     }
-    for (let pass = 0; pass < shape.passes; pass++)
-      for (const row of rows) {
+    const previous = groups.at(-1);
+    const layerId = shape.operation?.id;
+    if (
+      !scanning &&
+      layerId !== undefined &&
+      previous &&
+      !previous.scanning &&
+      previous.layerId === layerId &&
+      previous.passes === shape.passes
+    )
+      previous.rows.push(...rows);
+    else groups.push({ scanning, layerId, passes: shape.passes, rows });
+  }
+  for (const group of groups) {
+    const scanning = group.scanning;
+    const rows = scanning
+      ? group.rows
+      : orderPaths(
+          group.rows.map((row) => row.paths[0]),
+          current,
+        ).map(({ index, path }) => ({
+          shape: group.rows[index].shape,
+          paths: [path],
+        }));
+    for (let pass = 0; pass < group.passes; pass++)
+      for (const { shape, paths: row } of rows) {
         activeId = shape.id;
         activePass = pass + 1;
         const first = row[0].points[0],
@@ -217,18 +264,34 @@ export function generateJob(
         footprint.push(lead, tail);
         lines.push("M5", `G0 X${number(lead.x)} Y${number(lead.y)}`);
         addMove(lead, machine.jogSpeed, false);
+        // M4 scales power with actual speed, so a diode can drop below its
+        // lasing threshold wherever GRBL slows down (corners, short segments,
+        // a starved planner) and leave gaps. M3 holds the power constant.
+        const on = shape.operation?.constantPower ? "M3" : "M4";
         lines.push(
           options.dryRun || shape.power === 0
             ? "M5"
             : scanning
-              ? "M4 S0"
-              : `M4 S${number((machine.maxPower * shape.power) / 100)}`,
+              ? `${on} S0`
+              : `${on} S${number((machine.maxPower * shape.power) / 100)}`,
         );
+        // F and S are modal: repeating them on every line only costs serial
+        // bandwidth. Each row restates them once on its first move.
+        let lastF = "",
+          lastS = "";
         const feed = (p: Point, power: number, burn: boolean) => {
           if (distance(current, p) < 0.0005) return;
-          lines.push(
-            `G1 X${number(p.x)} Y${number(p.y)} F${number(shape.speed)} S${number(options.dryRun ? 0 : ((machine.maxPower * shape.power) / 100) * power)}`,
+          const f = number(shape.speed);
+          const s = number(
+            options.dryRun
+              ? 0
+              : ((machine.maxPower * shape.power) / 100) * power,
           );
+          lines.push(
+            `G1 X${number(p.x)} Y${number(p.y)}${f === lastF ? "" : ` F${f}`}${s === lastS ? "" : ` S${s}`}`,
+          );
+          lastF = f;
+          lastS = s;
           addMove(p, shape.speed, burn);
         };
         feed(first, 0, false);
